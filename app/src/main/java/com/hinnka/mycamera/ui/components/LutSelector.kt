@@ -23,7 +23,6 @@ import com.hinnka.mycamera.ui.camera.ViewfinderTextShadow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -35,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Size
 import coil.transform.Transformation
@@ -675,33 +675,15 @@ private fun LutItem(
                     color = borderColor,
                     shape = itemShape
                 )
-                .then(
-                    if (isNone) {
-                        Modifier.background(Color.DarkGray)
-                    } else if (previewBitmap != null) {
-                        // 显示真实预览图
-                        Modifier
-                    } else {
-                        // 占位符：模拟滤镜预览的渐变色
-                        Modifier.background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    Color(0xFF4A148C),
-                                    Color(0xFF00897B),
-                                    Color(0xFFFF6F00)
-                                )
-                            )
-                        )
-                    }
-                ),
+                .background(Color.DarkGray),
             contentAlignment = Alignment.Center
         ) {
             // 显示预览图片
-            if (!isNone && previewBitmap != null) {
-                // 照片缩略图
-                val transformation = remember(id, previewBitmap) {
+            if (!isNone) {
+                val sourceBitmap = previewBitmap?.takeUnless { it.isRecycled }
+                val transformation = remember(context, id, recipeTarget, sourceBitmap) {
                     object : Transformation {
-                        override val cacheKey: String = "previewTransformation_${previewBitmap.hashCode()}_$id"
+                        override val cacheKey: String = "lut-preview:$id:$recipeTarget:${sourceBitmap?.hashCode()}"
                         val contentRepository = ContentRepository.getInstance(context)
 
                         override suspend fun transform(
@@ -724,11 +706,14 @@ private fun LutItem(
 
                     }
                 }
-                val imageRequest = remember(previewBitmap, transformation) {
+                val imageRequest = remember(context, sourceBitmap, transformation) {
                     ImageRequest.Builder(context)
-                        .data(previewBitmap)
+                        .data(sourceBitmap ?: R.drawable.lut_preview_landscape)
                         .crossfade(true)
                         .transformations(transformation)
+                        .apply {
+                            if (sourceBitmap == null) memoryCachePolicy(CachePolicy.DISABLED)
+                        }
                         .build()
                 }
 

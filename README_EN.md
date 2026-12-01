@@ -17,7 +17,7 @@ LieluPhoto is a photo-focused Android camera app that brings back the handling a
 
 ## Features inherited from PhotonCamera
 
-* **LUTs**: import and apply `.cube`, `.png` (Halfs/Fulls) and `.xmp` files with a real-time preview.
+* **LUTs**: import and apply `.cube`, `.png` (Halfs/Fulls) and `.xmp` files with a real-time preview. If a viewfinder thumbnail is unavailable, the selector applies the filters to a sample photo.
 * **Color recipes**: exposure, contrast, highlights, shadows, saturation, temperature, tint, vignette, grain, artistic effects and advanced filters.
 * **Motion Photos**: multi-vendor support (Xiaomi, Samsung, Pixel, etc.).
 * **High-speed burst**: no frame limit, with live LUT filtering.
