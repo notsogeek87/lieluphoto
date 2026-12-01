@@ -50,19 +50,14 @@ internal object DepthLayerMasks {
         val subject = FloatArray(width * height) { if (mask.values[it] > SUBJECT_THRESHOLD) 1f else 0f }
         val background = FloatArray(width * height) { 1f - subject[it] }
 
-        val subjectInterior = morph(subject, width, height, scaleX, scaleY, SUBJECT_ERODE, false, edges, 0f)
-            .let { blur(it, width, height, scaleX, scaleY, edges, 0f) }
-        val backgroundInterior = morph(background, width, height, scaleX, scaleY, BACKGROUND_ERODE, false, edges, 1f)
+        val weights = FloatArray(width * height * 2)
+        morph(subject, width, height, scaleX, scaleY, SUBJECT_ERODE, false, edges, 0f)
+            .let { blur(it, width, height, scaleX, scaleY, edges, 0f, weights, channel = 0) }
+        morph(background, width, height, scaleX, scaleY, BACKGROUND_ERODE, false, edges, 1f)
             .let { morph(it, width, height, scaleX, scaleY, BACKGROUND_DILATE, true, edges, 1f) }
             .let { morph(it, width, height, scaleX, scaleY, BACKGROUND_ERODE, false, edges, 1f) }
-            .let { blur(it, width, height, scaleX, scaleY, edges, 1f) }
-
-        return FloatArray(width * height * 2).also { out ->
-            for (index in 0 until width * height) {
-                out[2 * index] = subjectInterior[index]
-                out[2 * index + 1] = backgroundInterior[index]
-            }
-        }
+            .let { blur(it, width, height, scaleX, scaleY, edges, 1f, weights, channel = 1) }
+        return weights
     }
 
     /**
@@ -201,7 +196,9 @@ internal object DepthLayerMasks {
         scaleY: Float,
         edges: CropEdges,
         outside: Float,
-    ): FloatArray {
+        output: FloatArray,
+        channel: Int,
+    ) {
         fun kernel(scale: Float): FloatArray {
             val half = ceil(BLUR_HALF_WIDTH * scale).toInt()
             val sigma = BLUR_SIGMA * scale
@@ -215,25 +212,44 @@ internal object DepthLayerMasks {
         val halfY = kernelY.size / 2
         val horizontal = FloatArray(width * height)
         val row = FloatArray(width + 2 * halfX)
+        val fullWeight = kernelX.sum()
         for (y in 0 until height) {
             padRow(source, width, y, halfX, edges, outside, row)
+            // Morphology yields binary masks. Only mixed windows need a convolution.
+            var setCount = 0
+            for (i in kernelX.indices) setCount += row[i].toInt()
+            val rowBase = y * width
             for (x in 0 until width) {
-                var sum = 0f
-                for (i in kernelX.indices) sum += kernelX[i] * row[x + i]
-                horizontal[y * width + x] = sum
+                horizontal[rowBase + x] = when (setCount) {
+                    0 -> 0f
+                    kernelX.size -> fullWeight
+                    else -> {
+                        var sum = 0f
+                        for (i in kernelX.indices) sum += kernelX[i] * row[x + i]
+                        sum
+                    }
+                }
+                if (x + 1 < width) {
+                    setCount += (row[x + kernelX.size] - row[x]).toInt()
+                }
             }
         }
-        val result = FloatArray(width * height)
-        val column = FloatArray(height + 2 * halfY)
-        for (x in 0 until width) {
-            padColumn(horizontal, width, height, x, halfY, edges, outside, column)
-            for (y in 0 until height) {
-                var sum = 0f
-                for (i in kernelY.indices) sum += kernelY[i] * column[y + i]
-                result[y * width + x] = sum.coerceIn(0f, 1f)
+        val sums = FloatArray(width)
+        for (y in 0 until height) {
+            sums.fill(0f)
+            for (i in kernelY.indices) {
+                val sourceY = y + i - halfY
+                val weight = kernelY[i]
+                if ((sourceY < 0 && edges.top) || (sourceY >= height && edges.bottom)) {
+                    for (x in 0 until width) sums[x] += weight * outside
+                } else {
+                    val sourceBase = sourceY.coerceIn(0, height - 1) * width
+                    for (x in 0 until width) sums[x] += weight * horizontal[sourceBase + x]
+                }
             }
+            val rowBase = y * width
+            for (x in 0 until width) output[2 * (rowBase + x) + channel] = sums[x].coerceIn(0f, 1f)
         }
-        return result
     }
 
     /** Row [y] with [radius] edge-handled samples on each side: `padded[radius + x]` is pixel x. */

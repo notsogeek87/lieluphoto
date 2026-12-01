@@ -50,6 +50,10 @@ CameraShootingMode.PORTRAIT -> if (!state.isVirtualApertureEnabled) {
 - Cadran et pastille de progression : `ui/camera/ApertureDial.kt`. Valeurs : `VirtualApertureStops`, `formatVirtualApertureFStop` (`CameraScreen.kt`).
 - Textes : `virtual_aperture_dial_description`, `portrait_model_preparing`, `depth_model_*` (en, fr).
 
+## Préparation des masques du bokeh
+
+`DepthLayerMasks` calcule le flou des masques de sujet et de fond en évitant les convolutions horizontales sur les zones uniformes. La passe verticale parcourt les lignes contiguës et écrit directement les deux canaux dans le tableau envoyé au GPU.
+
 ## Autres réglages du viseur
 
 - **Pastille « N Mpx »** (haut droite, en photo hors Pro) : un appui passe à la définition suivante (12 / 24 / 50 selon ce que le capteur propose). Réglage `captureMegapixels` ; la caméra est rouverte à chaque changement.
