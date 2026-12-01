@@ -22,6 +22,10 @@ Pour le mainteneur : comprendre pourquoi l'aperçu tient compte de la rotation d
 
 Les photos, les DNG et les vidéos ne passent pas par ces textures : leur orientation reste calculée dans l'orientation naturelle (`OrientationObserver.captureRotationDegrees`).
 
+## Niveau horizontal
+
+Le niveau utilise le capteur de gravité. Si ce capteur est indisponible ou que son enregistrement échoue, le niveau estime la gravité à partir de l’accéléromètre. Le journal de l’app indique quel capteur est utilisé en secours.
+
 ## Diagnostic
 
 Le journal de l'app (Réglages, Aide et à propos, Visionneuse de logs) contient à l'ouverture de l'aperçu `Preview display rotation=…`, puis `Display rotation changed to …` à chaque changement. Une image tournée avec une rotation à 0 indique une autre cause : « Calibrage de la caméra » dans les réglages ou orientation du capteur mal déclarée par le fabricant.
