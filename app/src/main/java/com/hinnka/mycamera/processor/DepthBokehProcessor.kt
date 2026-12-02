@@ -132,7 +132,7 @@ class DepthBokehProcessor(context: Context) {
                 bokehStyle,
                 focusOnSubject = focusMask >= 0.5f,
             )
-            // Le visage reste toujours net, même si la profondeur ou le masque l'ont placé derrière.
+            // Récupère les détails du visage à l'intérieur du masque du sujet.
             result = bokehResult?.let { blurred ->
                 if (blurred === originalImage ||
                     blurred.config != Bitmap.Config.ARGB_8888 ||

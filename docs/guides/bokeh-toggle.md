@@ -54,6 +54,8 @@ CameraShootingMode.PORTRAIT -> if (!state.isVirtualApertureEnabled) {
 
 `DepthLayerMasks` calcule le flou des masques de sujet et de fond en évitant les convolutions horizontales sur les zones uniformes. La passe verticale parcourt les lignes contiguës et écrit directement les deux canaux dans le tableau envoyé au GPU.
 
+Après le flou, `PortraitFaceGuard` peut rétablir les détails près d’un visage. La couverture du masque du sujet limite cette retouche sur tout l’ovale, y compris à l’intérieur du cadre détecté près de la joue.
+
 ## Autres réglages du viseur
 
 - **Pastille « N Mpx »** (haut droite, en photo hors Pro) : un appui passe à la définition suivante (12 / 24 / 50 selon ce que le capteur propose). Réglage `captureMegapixels` ; la caméra est rouverte à chaque changement.

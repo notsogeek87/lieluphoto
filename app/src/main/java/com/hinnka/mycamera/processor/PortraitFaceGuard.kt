@@ -16,14 +16,9 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Mode Portrait : le flou d'arrière-plan ne doit jamais toucher le visage. La carte de profondeur et
- * le masque du sujet placent parfois la barbe et les bords du visage « derrière » (build 203 : barbe
- * -64 %, joue droite -76 % de netteté). Après le flou, on recopie l'image nette dans un ovale adouci
- * qui couvre le visage, le haut des cheveux et la barbe.
- *
- * L'ovale déborde du visage : sur un visage de trois quarts ou une tête étroite, il couvre aussi du
- * fond, qui restait net à côté de la tête. Le cadre détecté (front → menton) est toujours recopié ;
- * hors de ce cadre, la recopie suit la couverture du masque du sujet, si bien que le fond reste flou.
+ * Recopie les détails du sujet après le flou, dans un ovale adouci autour du visage détecté.
+ * Le masque s'applique à tout l'ovale, y compris au centre : le cadre d'un visage de trois
+ * quarts peut chevaucher le fond près de la joue.
  */
 internal object PortraitFaceGuard {
     private const val TAG = "PortraitFaceGuard"
@@ -40,14 +35,7 @@ internal object PortraitFaceGuard {
     private const val FEATHER_INNER = 0.82f
     private const val FEATHER_OUTER = 1.08f
 
-    // Cœur toujours net : ellipse inscrite dans le cadre détecté, adoucie entre ces rayons relatifs.
-    private const val CORE_INNER = 0.9f
-    private const val CORE_OUTER = 1.1f
-
-    /**
-     * Recopie [sharp] dans [blurred] sur chaque visage, limité au sujet de [subjectMask] hors du cadre
-     * du visage. [blurred] doit être modifiable.
-     */
+    /** Recopie [sharp] sur la partie de [blurred] couverte par [subjectMask] autour des visages. */
     fun restoreFaces(context: Context, sharp: Bitmap, blurred: Bitmap, subjectMask: SubjectMask): Int {
         if (sharp.width != blurred.width || sharp.height != blurred.height || !blurred.isMutable) return 0
         val faces = try {
@@ -104,8 +92,6 @@ internal object PortraitFaceGuard {
         val cy = face.centerY() + CENTER_SHIFT_Y * face.height()
         val rx = RADIUS_X * face.width()
         val ry = RADIUS_Y * face.height()
-        val coreRx = 0.5f * face.width()
-        val coreRy = 0.5f * face.height()
         val left = (cx - rx * FEATHER_OUTER).toInt().coerceIn(0, sharp.width)
         val right = (cx + rx * FEATHER_OUTER).toInt().coerceIn(0, sharp.width)
         val top = (cy - ry * FEATHER_OUTER).toInt().coerceIn(0, sharp.height)
@@ -127,12 +113,7 @@ internal object PortraitFaceGuard {
                 val ovalWeight = smoothFalloff(d, FEATHER_INNER, FEATHER_OUTER)
                 val px = left + x + 0.5f
                 val py = top + y + 0.5f
-                val cdx = (px - face.centerX()) / coreRx
-                val cdy = (py - face.centerY()) / coreRy
-                val coreWeight = smoothFalloff(sqrt(cdx * cdx + cdy * cdy), CORE_INNER, CORE_OUTER)
-                val subjectWeight = if (coreWeight >= 1f) 1f else
-                    max(coreWeight, subjectMask.sample(px / sharp.width, py / sharp.height))
-                val w = ovalWeight * subjectWeight
+                val w = ovalWeight * subjectMask.sample(px / sharp.width, py / sharp.height)
                 if (w <= 0f) continue
                 if (w >= 1f) {
                     b[i] = a[i]
