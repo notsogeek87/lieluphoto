@@ -4254,26 +4254,40 @@ object GalleryManager {
         val appContext = context.applicationContext
         val finished = java.util.concurrent.atomic.AtomicBoolean(false)
         var note = "IA[rien]"
+        suspend fun exportVersion(requireAi: Boolean?): Boolean {
+            if (deferredExport == null) return false
+            return runCatching {
+                val metadata = loadMetadata(appContext, photoId) ?: return@runCatching false
+                if (requireAi != null && metadata.hasAiDenoisedBase != requireAi) return@runCatching false
+                exportPhoto(
+                    context = appContext,
+                    id = photoId,
+                    photoProcessor = photoProcessor,
+                    metadata = metadata,
+                    sharpeningValue = deferredExport.sharpening,
+                    noiseReductionValue = deferredExport.noiseReduction,
+                    chromaNoiseReductionValue = deferredExport.chromaNoiseReduction,
+                    photoQuality = deferredExport.photoQuality,
+                    suffix = if (metadata.hasAiDenoisedBase) "IA" else "original",
+                )
+            }.onFailure { PLog.e(TAG, "Deferred export failed for $photoId", it) }
+                .getOrDefault(false)
+        }
+
+        // Sauvegarder le rendu de base avant l'inférence et le remplacement du bokeh.
+        // Le délai de garde et le traitement attendent la même sauvegarde.
+        val originalExport = deferredExport?.let {
+            aiEnhanceScope.async { exportVersion(requireAi = false) }
+        }
         suspend fun finish(finalNote: String) {
             if (!finished.compareAndSet(false, true)) return
             recordAiEnhanceNote(appContext, photoId, finalNote)
             // Retire le filigrane « traitement en cours ».
             finishProcessingPhoto(appContext, photoId, true)
-            // Export automatique reporté : avec la version IA si elle est prête, sinon telle quelle.
-            if (deferredExport != null) {
-                runCatching {
-                    val metadata = loadMetadata(appContext, photoId) ?: return@runCatching
-                    exportPhoto(
-                        context = appContext,
-                        id = photoId,
-                        photoProcessor = photoProcessor,
-                        metadata = metadata,
-                        sharpeningValue = deferredExport.sharpening,
-                        noiseReductionValue = deferredExport.noiseReduction,
-                        chromaNoiseReductionValue = deferredExport.chromaNoiseReduction,
-                        photoQuality = deferredExport.photoQuality,
-                    )
-                }.onFailure { PLog.e(TAG, "Deferred export failed for $photoId", it) }
+            if (originalExport != null) {
+                val saved = originalExport.await()
+                // Si la première écriture a échoué, exporter la version disponible.
+                exportVersion(requireAi = if (saved) true else null)
             }
             onFinished()
         }
@@ -4288,6 +4302,8 @@ object GalleryManager {
         }
         aiEnhanceScope.launch {
             try {
+                originalExport?.await()
+                if (finished.get()) return@launch
                 val metadata = loadMetadata(appContext, photoId) ?: return@launch
                 if (metadata.hasAiDenoisedBase) return@launch
                 val source = loadOriginalBitmap(appContext, photoId) ?: return@launch
