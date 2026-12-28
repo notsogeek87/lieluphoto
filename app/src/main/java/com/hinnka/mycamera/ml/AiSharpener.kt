@@ -13,8 +13,6 @@ import kotlin.math.roundToInt
  * aux vrais contours. Les faibles variations (bruit, peau, zones unies) sont laissées telles quelles
  * grâce à un seuil progressif, et l'accentuation est bornée pour éviter les halos.
  *
- * Validé hors téléphone sur des selfies de l'app (build 189) : netteté du visage ×2 (45,6 → 100),
- * bruit des zones unies quasi inchangé (+2 à 5 %), sans halo visible (barbe, cils, lunettes).
  */
 internal object AiSharpener {
     private const val SIGMA = 1.2f
@@ -26,11 +24,41 @@ internal object AiSharpener {
     private const val MAX_DELTA = 24f
     private const val STRIP_ROWS = 256
 
+    // La différence diagonale sur 2 × 2 annule les gradients réguliers. Sa médiane
+    // résiste aux contours isolés. Pour un bruit gaussien, médiane(|D|) ≈ 2 × 0,6745 σ.
+    private fun noiseThreshold(source: Bitmap): Float {
+        val width = source.width
+        val pair = IntArray(width * 2)
+        val histogram = IntArray(33)
+        var count = 0
+        fun luma(p: Int) = (77 * ((p ushr 16) and 255) +
+            150 * ((p ushr 8) and 255) + 29 * (p and 255) + 128) ushr 8
+        for (y in 0 until source.height - 1 step max(2, source.height / 64)) {
+            source.getPixels(pair, 0, width, 0, y, width, 2)
+            for (x in (y % 3) until width - 1 step 7) {
+                val d = luma(pair[x]) - luma(pair[x + 1]) -
+                    luma(pair[width + x]) + luma(pair[width + x + 1])
+                histogram[min(abs(d), histogram.lastIndex)]++
+                count++
+            }
+        }
+        var cumulative = 0
+        for (d in histogram.indices) {
+            cumulative += histogram[d]
+            if (2 * cumulative >= count) {
+                // Seuil proche de 2 σ, borné pour préserver les textures fines.
+                return (2f * d / 1.349f).coerceIn(THRESHOLD_LOW, 10f)
+            }
+        }
+        return THRESHOLD_LOW
+    }
+
     fun sharpen(bitmap: Bitmap): Bitmap {
         val width = bitmap.width
         val height = bitmap.height
         if (width < 8 || height < 8) return bitmap
         val output = bitmap.copy(Bitmap.Config.ARGB_8888, true) ?: return bitmap
+        val threshold = noiseThreshold(output)
         val radius = ceil(3f * SIGMA).toInt()
         val kernel = FloatArray(2 * radius + 1) { i ->
             val k = (i - radius).toFloat()
@@ -40,6 +68,7 @@ internal object AiSharpener {
         for (i in kernel.indices) kernel[i] /= kernelSum
 
         // Traitement par bandes (avec marge du rayon) pour limiter la mémoire sur 10 à 50 Mpx.
+        val overlap = IntArray(width * radius)
         var y0 = 0
         while (y0 < height) {
             val y1 = min(height, y0 + STRIP_ROWS)
@@ -47,7 +76,14 @@ internal object AiSharpener {
             val bottom = min(height, y1 + radius)
             val rows = bottom - top
             val pixels = IntArray(width * rows)
-            output.getPixels(pixels, 0, width, 0, top, width, rows)
+            // Garder les lignes source avant de remplacer la bande dans le bitmap.
+            val offset = (y0 - top) * width
+            if (offset > 0) overlap.copyInto(pixels, endIndex = offset)
+            output.getPixels(pixels, offset, width, 0, y0, width, bottom - y0)
+            if (y1 < height) {
+                val end = (y1 - top) * width
+                pixels.copyInto(overlap, startIndex = end - overlap.size, endIndex = end)
+            }
             val luma = FloatArray(width * rows)
             for (i in pixels.indices) {
                 val p = pixels[i]
@@ -76,7 +112,7 @@ internal object AiSharpener {
                     }
                     val index = r * width + x
                     val detail = luma[index] - blurred
-                    val t = ((abs(detail) - THRESHOLD_LOW) / (THRESHOLD_HIGH - THRESHOLD_LOW)).coerceIn(0f, 1f)
+                    val t = ((abs(detail) - threshold) / (THRESHOLD_HIGH - THRESHOLD_LOW)).coerceIn(0f, 1f)
                     val weight = t * t * (3f - 2f * t)
                     val delta = (AMOUNT * weight * detail).coerceIn(-MAX_DELTA, MAX_DELTA)
                     val p = pixels[index]
