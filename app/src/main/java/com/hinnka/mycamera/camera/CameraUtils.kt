@@ -194,11 +194,19 @@ object CameraUtils {
     }
 
     /** Ce que le capteur expose réellement comme tailles de photo (pour expliquer l'absence de 24 / 50 Mpx). */
-    enum class FoldMode { AVAILABLE, TRYING, RECEIVED, REJECTED }
+    // Samsung vendor metadata uses HAL BLOB (33), while ImageReader expects JPEG (256).
+    enum class FoldOutput(val vendorCode: Int, val imageFormat: Int) {
+        JPEG(33, ImageFormat.JPEG), RAW(32, ImageFormat.RAW_SENSOR)
+    }
+
+    enum class FoldMode { AVAILABLE, TRYING, RECEIVED, REJECTED, CAPTURE_FAILED, SAVE_FAILED }
 
     data class ResolutionDiagnostic(
         val foldMode: FoldMode? = null,
         val foldFormats: List<Int> = emptyList(),
+        val foldOutput: FoldOutput? = null,
+        val foldResults: Map<FoldOutput, FoldMode> = emptyMap(),
+        val foldGeneration: Long = 0,
         val foldCameraId: String? = null,
         val pixelArray: Size?,
         val yuvStandardMax: Size?,

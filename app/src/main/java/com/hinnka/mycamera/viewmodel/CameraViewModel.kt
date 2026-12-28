@@ -2273,6 +2273,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     } finally {
                         // Si l'IA va améliorer la photo, elle reste « en traitement » (filigrane) jusqu'à
                         // la fin de l'amélioration, qui se fait hors de la file des prises.
+                        if (photo.state.foldCaptureActive) {
+                            cameraController.finishFoldSave(photo.state, shotSettings.savedPhotoId != null)
+                        }
                         val aiPending = shotSettings.savedPhotoId != null && aiWillRun
                         if (!aiPending) {
                             GalleryManager.finishProcessingPhoto(
@@ -5374,10 +5377,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
      * 设置是否显示直方图
      */
     /** Change la définition de la photo (12 / 24 / 50 Mpx) : la caméra est rouverte avec la nouvelle taille. */
-    fun selectFoldCapture(enable: Boolean) {
+    fun selectFoldCapture(output: CameraUtils.FoldOutput?) {
         if (state.value.isCapturing) return
-        if (enable) setJpgMultiFrameDenoiseOutputScale(1f)
-        cameraController.selectFoldCapture(enable)
+        if (output != null) setJpgMultiFrameDenoiseOutputScale(1f)
+        cameraController.selectFoldCapture(output)
         reopenCamera()
     }
 
@@ -6595,6 +6598,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     exportDngWithRawExport = settings.preferences.exportDngWithRawExport,
                     capturePortraitMask = capturePortraitMask,
                 )
+            }
+            if (settings.state.foldCaptureActive && GalleryManager.getOriginalImageFile(context, photoId) == null) {
+                PLog.e(TAG, "No processed Samsung capture for $photoId")
+                return
             }
             PLog.d(TAG, "Image saved: $photoId, LUT: $lutIdToSave, Frame: $frameIdToSave")
             markCapturedThumbnailSaved(settings, photoId)

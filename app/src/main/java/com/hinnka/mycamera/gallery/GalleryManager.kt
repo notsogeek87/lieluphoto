@@ -2815,6 +2815,43 @@ object GalleryManager {
     ) {
         // 根据图像格式处理
         when (val format = image.format) {
+            ImageFormat.JPEG -> {
+                // Keep the camera JPEG without an intermediate 50 MP bitmap or a second encode.
+                val original = getPhotoFile(context, photoId)
+                val temp = File(original.parentFile, "capture.tmp.jpg")
+                val metadata = checkNotNull(loadMetadata(context, photoId))
+                try {
+                    image.use { frame ->
+                        val bytes = frame.image.planes.single().buffer.duplicate()
+                        FileOutputStream(temp).use { stream ->
+                            while (bytes.hasRemaining()) check(stream.channel.write(bytes) > 0)
+                        }
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(temp.absolutePath, bounds)
+                        check(bounds.outMimeType == "image/jpeg" &&
+                            bounds.outWidth == frame.width && bounds.outHeight == frame.height
+                        ) { "JPEG dimensions do not match the capture stream" }
+                    }
+                    ExifInterface(temp.absolutePath).apply {
+                        resetOrientation()
+                        rotate((rotation + 360) % 360)
+                        if (metadata.isMirrored) flipHorizontally()
+                        saveAttributes()
+                    }
+                    check(temp.renameTo(original)) { "Could not publish camera JPEG" }
+                } finally {
+                    temp.delete()
+                }
+                markProcessingPhotoDisplayReady(photoId, original, metadata)
+                updateThumbnail(context, photoId, photoProcessor, metadata)
+                if (shouldAutoSave) {
+                    exportPhoto(
+                        context, photoId, null, photoProcessor, metadata, sharpeningValue,
+                        noiseReductionValue, chromaNoiseReductionValue, photoQuality
+                    )
+                }
+            }
+
             ImageFormat.YUV_420_888, ImageFormat.YCBCR_P010, ImageFormat.NV21 -> {
                 saveYuvPhoto(
                     context,
@@ -5768,7 +5805,8 @@ object GalleryManager {
             decodedBitmap.recycle()
             return null
         }
-        // Apply EXIF orientation rotation for ALL image types (not just DNG)
+        // ImageDecoder already applies JPEG EXIF, including the orientation of camera originals.
+        if (infoMimeType == "image/jpeg") return decodedBitmap
         // This fixes portrait photos (including front camera selfies) appearing rotated in fullscreen viewer
         return try {
             val orientation = context.contentResolver.openInputStream(uri)?.use { input ->

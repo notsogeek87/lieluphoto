@@ -310,13 +310,47 @@ class Camera2Controller(private val context: Context) {
     private var previewSurface: Surface? = null
     private var previewSurfaceTexture: SurfaceTexture? = null
     private var imageReader: ImageReader? = null
-    @Volatile private var requestedFoldCamera: String? = null
+    @Volatile private var foldRequest: Pair<String, CameraUtils.FoldOutput>? = null
+    private var activeFoldOutput: CameraUtils.FoldOutput? = null
+    private val foldResults = mutableMapOf<String, Map<CameraUtils.FoldOutput, CameraUtils.FoldMode>>()
     private var activeFoldCamera: String? = null
-    private var refusedFoldCamera: String? = null
 
-    fun selectFoldCapture(enable: Boolean) {
-        requestedFoldCamera = if (enable) state.value.resolutionDiagnostic?.foldCameraId else null
+    fun selectFoldCapture(output: CameraUtils.FoldOutput?) {
+        val d = state.value.resolutionDiagnostic ?: return
+        val id = d.foldCameraId ?: return
+        if (output != null && output.vendorCode !in d.foldFormats) return
+        foldRequest = output?.let { id to it }
         _state.value = state.value.copy(captureMegapixels = 12)
+    }
+
+    private fun recordFoldResult(mode: CameraUtils.FoldMode) {
+        val id = activeFoldCamera ?: return
+        val output = activeFoldOutput ?: return
+        foldResults[id] = (foldResults[id].orEmpty() - output) + (output to mode)
+        if (mode != CameraUtils.FoldMode.RECEIVED) {
+            activeFoldCamera = null
+            activeFoldOutput = null
+            foldRequest = null
+        }
+    }
+
+    fun finishFoldSave(shot: CameraState, saved: Boolean) {
+        val d = shot.resolutionDiagnostic ?: return
+        if (!shot.foldCaptureActive) return
+        cameraHandler?.post {
+            if (d.foldGeneration != cameraOpenGeneration || activeFoldCamera == null) return@post
+            if (!saved) {
+                retryStandardResolution(cameraOpenGeneration, CameraUtils.FoldMode.SAVE_FAILED)
+                return@post
+            }
+            recordFoldResult(CameraUtils.FoldMode.RECEIVED)
+            _state.update { current ->
+                current.copy(resolutionDiagnostic = d.copy(
+                    foldMode = CameraUtils.FoldMode.RECEIVED,
+                    foldResults = foldResults[d.foldCameraId].orEmpty()
+                ))
+            }
+        }
     }
 
     private var maximumResolutionCameraId: String? = null
@@ -647,7 +681,7 @@ class Camera2Controller(private val context: Context) {
         if (!shot.continuousBurst) onPhotoCaptureFailed?.invoke(shot.id)
         settleFailedPhotoCapture(shot)
         if (drainQueue && shot.reader === imageReader && activeFoldCamera != null &&
-            retryStandardResolution(cameraOpenGeneration)
+            retryStandardResolution(cameraOpenGeneration, CameraUtils.FoldMode.CAPTURE_FAILED)
         ) return
         if (drainQueue) deliverNextPhotoCaptureIfReady()
     }
@@ -756,14 +790,11 @@ class Camera2Controller(private val context: Context) {
             !hasAllPhotoFrames(shot)
         ) return
         if (shot.reader === imageReader && activeFoldCamera != null) {
-            if (shot.frames.values.any { it.image.width != 8160 || it.image.height != 6120 }) {
+            if (shot.frames.values.any { it.image.sourceFormat != shot.reader.imageFormat ||
+                    it.image.width != 8160 || it.image.height != 6120 }) {
                 failPhotoCapture(shot, "Unexpected Samsung picture dimensions")
                 return
             }
-            val current = state.value
-            _state.value = current.copy(
-                resolutionDiagnostic = current.resolutionDiagnostic?.copy(foldMode = CameraUtils.FoldMode.RECEIVED)
-            )
         }
         shot.timeout?.let { cameraHandler?.removeCallbacks(it) }
         shot.timeout = null
@@ -2842,6 +2873,7 @@ class Camera2Controller(private val context: Context) {
 
             maximumResolutionCameraId = null
             activeFoldCamera = null
+            activeFoldOutput = null
             if (captureMode == CaptureMode.PHOTO) {
                 val aspectRatio = state.value.aspectRatio
                 val effectivelyUseRaw = _state.value.wantsRawCapture && isRawSupported
@@ -2902,19 +2934,22 @@ class Camera2Controller(private val context: Context) {
                         CameraUtils.maximumResolution50Size(outputCharacteristicsForStreams, aspectRatio, captureFormat)
                     }.onFailure { PLog.w(TAG, "Cannot query maximum resolution", it) }.getOrNull()
                 } else null
-                val foldFormats = if (rawOutput == null && maximumSize == null &&
+                val foldFormats = if (rawOutput == null && maximumSize == null && !state.value.useMultipleExposure &&
                     kotlin.math.abs(aspectRatio.getValue(true) - 4f / 3f) < 0.01f &&
                     standardSize.width == 4080 && standardSize.height == 3060
                 ) HighResolutionHelper.foldPictureFormats(outputCharacteristicsForStreams) else emptyList()
+                val output = foldRequest?.takeIf {
+                    it.first == outputCameraIdForStreams && it.second.vendorCode in foldFormats
+                }?.second
                 val foldMode = when {
-                    foldFormats.isEmpty() -> null
-                    requestedFoldCamera == outputCameraIdForStreams -> CameraUtils.FoldMode.TRYING
-                    refusedFoldCamera == outputCameraIdForStreams -> CameraUtils.FoldMode.REJECTED
-                    else -> CameraUtils.FoldMode.AVAILABLE
+                    output != null -> CameraUtils.FoldMode.TRYING
+                    CameraUtils.FoldOutput.entries.any { it.vendorCode in foldFormats } -> CameraUtils.FoldMode.AVAILABLE
+                    else -> null
                 }
                 val captureSize = if (foldMode == CameraUtils.FoldMode.TRYING) {
                     activeFoldCamera = outputCameraIdForStreams
-                    captureFormat = ImageFormat.YUV_420_888
+                    activeFoldOutput = output
+                    captureFormat = checkNotNull(output).imageFormat
                     android.util.Size(8160, 6120)
                 } else if (maximumSize != null && _state.value.captureMegapixels == 50 &&
                     standardSize.width.toLong() * standardSize.height !in 45_000_000L..57_500_000L
@@ -2941,7 +2976,9 @@ class Camera2Controller(private val context: Context) {
                     availableMegapixels = availableMegapixels,
                     resolutionDiagnostic = runCatching {
                         CameraUtils.describeResolutionSupport(outputCharacteristicsForStreams).copy(
-                            foldMode = foldMode, foldFormats = foldFormats, foldCameraId = outputCameraIdForStreams
+                            foldMode = foldMode, foldFormats = foldFormats, foldCameraId = outputCameraIdForStreams,
+                            foldGeneration = openGeneration, foldOutput = output,
+                            foldResults = foldResults[outputCameraIdForStreams].orEmpty()
                         )
                     }.getOrNull()
                 )
@@ -3058,9 +3095,7 @@ class Camera2Controller(private val context: Context) {
                     )
 
                     if (foldTexture != null) {
-                        refusedFoldCamera = activeFoldCamera
-                        activeFoldCamera = null
-                        requestedFoldCamera = null
+                        recordFoldResult(CameraUtils.FoldMode.REJECTED)
                         openCamera(foldTexture)
                         return
                     }
@@ -3090,9 +3125,7 @@ class Camera2Controller(private val context: Context) {
             if (activeFoldCamera != null && openGeneration == cameraOpenGeneration) {
                 // No device callback follows a synchronous open failure.
                 PLog.w(TAG, "Samsung 50 MP open failed, restoring standard output", e)
-                refusedFoldCamera = activeFoldCamera
-                requestedFoldCamera = null
-                activeFoldCamera = null
+                recordFoldResult(CameraUtils.FoldMode.REJECTED)
                 cameraDeviceLifecycle = CameraDeviceLifecycle.CLOSED
                 clearCameraRuntimeState("Samsung 50 MP open failure")
                 cameraHandler?.post {
@@ -3683,16 +3716,17 @@ class Camera2Controller(private val context: Context) {
         return true
     }
 
-    private fun retryStandardResolution(openGeneration: Long): Boolean {
+    private fun retryStandardResolution(
+        openGeneration: Long,
+        failure: CameraUtils.FoldMode = CameraUtils.FoldMode.REJECTED,
+    ): Boolean {
         val fold = activeFoldCamera
         val cameraId = fold ?: maximumResolutionCameraId ?: return false
         val texture = previewSurfaceTexture ?: return false
         val handler = cameraHandler ?: return false
         if (openGeneration != cameraOpenGeneration) return false
         if (fold != null) {
-            activeFoldCamera = null
-            requestedFoldCamera = null
-            refusedFoldCamera = fold
+            recordFoldResult(failure)
         } else if (!rejectedMaximumResolution.add(cameraId)) return false
         PLog.w(TAG, "Maximum resolution session rejected for $cameraId, reopening in standard mode")
         return handler.post {
@@ -4007,7 +4041,8 @@ class Camera2Controller(private val context: Context) {
         if (currentState.captureMode != CaptureMode.PHOTO) return false
 
         val currentReader = imageReader ?: return false
-        val expectsRawOutput = _state.value.wantsRawCapture && isRawSupported
+        val expectsRawOutput = activeFoldOutput == CameraUtils.FoldOutput.RAW ||
+                (_state.value.wantsRawCapture && isRawSupported)
         val hasRawOutput = isRawCaptureReader(currentReader)
         if (expectsRawOutput == hasRawOutput) return false
 
@@ -8818,6 +8853,10 @@ class Camera2Controller(private val context: Context) {
 
             val captureBuilder = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                 addTarget(reader.surface)
+                if (reader.imageFormat == ImageFormat.JPEG) {
+                    set(CaptureRequest.JPEG_ORIENTATION, 0)
+                    set(CaptureRequest.JPEG_QUALITY, 98.toByte())
+                }
 
                 // Do not mirror still capture frames to the GL preview SurfaceTexture.
                 // Some camera HALs occasionally deliver a still-capture buffer that
@@ -9001,7 +9040,7 @@ class Camera2Controller(private val context: Context) {
             }
         } catch (e: Exception) {
             PLog.e(TAG, "Failed to perform capture", e)
-            if (activeFoldCamera != null) retryStandardResolution(cameraOpenGeneration)
+            if (activeFoldCamera != null) retryStandardResolution(cameraOpenGeneration, CameraUtils.FoldMode.CAPTURE_FAILED)
             _state.value = _state.value.copy(isCapturing = false)
             burstGyroRecorder.stop()
             resetPreviewAfterCapture()

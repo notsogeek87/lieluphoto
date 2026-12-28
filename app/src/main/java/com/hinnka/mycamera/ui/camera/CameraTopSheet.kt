@@ -1,6 +1,7 @@
 package com.hinnka.mycamera.ui.camera
 
 import com.hinnka.mycamera.camera.CameraUtils.FoldMode
+import com.hinnka.mycamera.camera.CameraUtils.FoldOutput
 
 import com.hinnka.mycamera.raw.fotufilm.FotufilmDocument
 import android.media.AudioDeviceInfo
@@ -113,7 +114,7 @@ fun CameraTopSheet(
     captureSize: android.util.Size? = null,
     resolutionDiagnostic: com.hinnka.mycamera.camera.CameraUtils.ResolutionDiagnostic? = null,
     availableMegapixels: List<Int> = emptyList(),
-    onFoldCaptureChange: (Boolean) -> Unit = {},
+    onFoldCaptureChange: (FoldOutput?) -> Unit = {},
     onCaptureMegapixelsChange: (Int) -> Unit = {},
     fusionScale: Float = 1f,
     onFusionScaleChange: (Float) -> Unit = {},
@@ -245,14 +246,17 @@ fun CameraTopSheet(
                             )
                         }
                         if (!isProfessionalMode && resolutionDiagnostic?.foldMode != null) {
-                            val active = resolutionDiagnostic.foldMode == FoldMode.TRYING ||
-                                resolutionDiagnostic.foldMode == FoldMode.RECEIVED
-                            QuickSettingButton(
-                                title = stringResource(if (active) R.string.fold_back else R.string.fold_test),
-                                icon = AppIcons.Tune,
-                                onClick = { onFoldCaptureChange(!active) },
-                                modifier = itemModifier
-                            )
+                            for (output in FoldOutput.entries) {
+                                if (output.vendorCode !in resolutionDiagnostic.foldFormats) continue
+                                val selected = resolutionDiagnostic.foldOutput == output
+                                QuickSettingButton(
+                                    title = if (selected) stringResource(R.string.fold_back)
+                                        else stringResource(R.string.fold_test, output.name),
+                                    icon = AppIcons.Tune,
+                                    onClick = { onFoldCaptureChange(if (selected) null else output) },
+                                    modifier = itemModifier
+                                )
+                            }
                         }
                         ToolboxQuickSetting(
                             onToolboxClick = onToolboxClick,
@@ -835,7 +839,7 @@ private fun MegapixelsQuickSetting(
     diagnostic: com.hinnka.mycamera.camera.CameraUtils.ResolutionDiagnostic?,
     fusionActive: Boolean,
     fusionScale: Float,
-    onFoldChange: (Boolean) -> Unit,
+    onFoldChange: (FoldOutput?) -> Unit,
     onNativeChange: (Int) -> Unit,
     onFusionChange: (Float) -> Unit,
     modifier: Modifier = Modifier
@@ -856,12 +860,12 @@ private fun MegapixelsQuickSetting(
     val selected: MegapixelOption? = fusionSelected ?: nativeOption ?: options.firstOrNull()
     val fold = diagnostic?.foldMode
     val foldActive = fold == FoldMode.TRYING || fold == FoldMode.RECEIVED
-    val foldStatus = when (fold) {
-        FoldMode.AVAILABLE -> stringResource(R.string.fold_available)
-        FoldMode.TRYING -> stringResource(R.string.fold_trying)
-        FoldMode.RECEIVED -> stringResource(R.string.fold_received)
-        FoldMode.REJECTED -> stringResource(R.string.fold_rejected)
-        null -> ""
+    val foldStatus = when {
+        foldActive -> "${diagnostic?.foldOutput?.name} · " + stringResource(
+            if (fold == FoldMode.RECEIVED) R.string.fold_received else R.string.fold_trying
+        )
+        fold != null -> stringResource(R.string.fold_available)
+        else -> ""
     }
     var showDiagnostic by remember { mutableStateOf(false) }
     if (showDiagnostic) {
@@ -873,6 +877,15 @@ private fun MegapixelsQuickSetting(
                     text = listOf(
                         "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}",
                         foldStatus,
+                        if (fold != null) diagnostic.foldResults.entries.joinToString("\n") { (type, result) ->
+                            val message = when (result) {
+                                FoldMode.RECEIVED -> R.string.fold_received
+                                FoldMode.CAPTURE_FAILED -> R.string.fold_capture_failed
+                                FoldMode.SAVE_FAILED -> R.string.fold_save_failed
+                                else -> R.string.fold_rejected
+                            }
+                            type.name + " · " + context.getString(message)
+                        } else "",
                         if (fold != null) "Samsung · ${diagnostic.foldFormats.joinToString()}" else "",
                         if (foldActive) "" else options.joinToString(" · ") { option ->
                             val label = context.getString(R.string.capture_megapixels_label, option.megapixels)
@@ -886,11 +899,18 @@ private fun MegapixelsQuickSetting(
             },
             dismissButton = {
                 if (fold != null) {
-                    TextButton(onClick = {
-                        showDiagnostic = false
-                        onFoldChange(!foldActive)
-                    }) {
-                        Text(stringResource(if (foldActive) R.string.fold_back else R.string.fold_test))
+                    Column {
+                        for (output in FoldOutput.entries) {
+                            if (output.vendorCode !in diagnostic.foldFormats) continue
+                            val active = diagnostic.foldOutput == output
+                            TextButton(onClick = {
+                                showDiagnostic = false
+                                onFoldChange(if (active) null else output)
+                            }) {
+                                Text(if (active) stringResource(R.string.fold_back)
+                                    else stringResource(R.string.fold_test, output.name))
+                            }
+                        }
                     }
                 }
             },
@@ -903,7 +923,13 @@ private fun MegapixelsQuickSetting(
     }
     QuickSettingValue(
         title = stringResource(R.string.quick_megapixels_title),
-        value = if (foldActive || (fold == FoldMode.REJECTED && fusionSelected == null)) foldStatus else selected?.let {
+        value = if (foldActive) foldStatus else if (fold != null && fusionSelected == null &&
+            diagnostic.foldResults.entries.lastOrNull()?.value in listOf(
+                FoldMode.REJECTED, FoldMode.CAPTURE_FAILED, FoldMode.SAVE_FAILED
+            )
+        ) {
+            stringResource(R.string.fold_fallback, diagnostic.foldResults.keys.last().name)
+        } else selected?.let {
             val label = stringResource(R.string.capture_megapixels_label, it.megapixels)
             when {
                 // Obtenu par fusion de plusieurs photos puis agrandissement (pas la taille native du capteur).
@@ -914,7 +940,7 @@ private fun MegapixelsQuickSetting(
         } ?: stringResource(R.string.quick_megapixels_unavailable),
         onClick = {
             if (foldActive) {
-                onFoldChange(false)
+                onFoldChange(null)
             } else if (selected != null && options.size > 1) {
                 val next = options[(options.indexOf(selected) + 1) % options.size]
                 if (next.isNative) {

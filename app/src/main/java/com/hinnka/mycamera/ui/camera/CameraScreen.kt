@@ -2012,7 +2012,7 @@ fun CameraScreen(
             captureSize = state.currentCaptureSize,
             resolutionDiagnostic = state.resolutionDiagnostic,
             availableMegapixels = state.availableMegapixels,
-            onFoldCaptureChange = { enabled -> runPreviewTransition { viewModel.selectFoldCapture(enabled) } },
+            onFoldCaptureChange = { output -> runPreviewTransition { viewModel.selectFoldCapture(output) } },
             onCaptureMegapixelsChange = { runPreviewTransition { viewModel.setCaptureMegapixels(it) } },
             fusionScale = jpgFusionScale,
             onFusionScaleChange = { viewModel.setJpgMultiFrameDenoiseOutputScale(it) },
