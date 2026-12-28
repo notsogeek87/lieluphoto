@@ -194,7 +194,12 @@ object CameraUtils {
     }
 
     /** Ce que le capteur expose réellement comme tailles de photo (pour expliquer l'absence de 24 / 50 Mpx). */
+    enum class FoldMode { AVAILABLE, TRYING, RECEIVED, REJECTED }
+
     data class ResolutionDiagnostic(
+        val foldMode: FoldMode? = null,
+        val foldFormats: List<Int> = emptyList(),
+        val foldCameraId: String? = null,
         val pixelArray: Size?,
         val yuvStandardMax: Size?,
         val yuvHighResMax: Size?,

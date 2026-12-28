@@ -5374,6 +5374,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
      * 设置是否显示直方图
      */
     /** Change la définition de la photo (12 / 24 / 50 Mpx) : la caméra est rouverte avec la nouvelle taille. */
+    fun selectFoldCapture(enable: Boolean) {
+        if (state.value.isCapturing) return
+        if (enable) setJpgMultiFrameDenoiseOutputScale(1f)
+        cameraController.selectFoldCapture(enable)
+        reopenCamera()
+    }
+
     fun setCaptureMegapixels(megapixels: Int) {
         if (state.value.captureMegapixels == megapixels) return
         cameraController.setCaptureMegapixels(megapixels)

@@ -454,8 +454,12 @@ data class CameraState(
     val captureRaw: Boolean
         get() = wantsRawCapture && isRawSupported
 
+    val foldCaptureActive: Boolean
+        get() = resolutionDiagnostic?.foldMode == CameraUtils.FoldMode.TRYING ||
+            resolutionDiagnostic?.foldMode == CameraUtils.FoldMode.RECEIVED
+
     val isMultiFrameEnabled: Boolean
-        get() = multiFrameOutputScale != null &&
+        get() = !foldCaptureActive && multiFrameOutputScale != null &&
             (!captureRaw || (isRawMultiFrameSupported && normalizedHdrPlusFrameCount > 1))
 
     // A single RAW frame uses the ordinary capture and development path.

@@ -1539,4 +1539,11 @@
     <string name="fotufilm_value_minutes">%1$s min</string>
     <string name="fotufilm_value_years">%1$s ans</string>
     <!-- /Fotufilm controls -->
+    <string name="fold_test">Tester 50 Mpx Samsung</string>
+    <string name="fold_back">Revenir à 12 Mpx</string>
+    <string name="fold_available">Samsung liste 8160 × 6120. Cet essai demande une seule image YUV. En cas de refus, la caméra revient à 12 Mpx.</string>
+    <string name="fold_trying">50 Mpx · essai Samsung</string>
+    <string name="fold_received">8160 × 6120 reçus</string>
+    <string name="fold_rejected">Essai refusé · 12 Mpx</string>
+    <string name="fold_unavailable">En mode Photo, choisissez 1× et 4:3 avec RAW désactivé. Le test Samsung exige une sortie photo 8160 × 6120 et un flux standard 4080 × 3060. Une taille réservée à l’aperçu ou au RAW ne suffit pas.</string>
 </resources>

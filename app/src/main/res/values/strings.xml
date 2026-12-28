@@ -1576,4 +1576,11 @@
     <string name="fotufilm_value_minutes">%1$s min</string>
     <string name="fotufilm_value_years">%1$s yr</string>
     <!-- /Fotufilm controls -->
+    <string name="fold_test">Try Samsung 50 MP</string>
+    <string name="fold_back">Return to 12 MP</string>
+    <string name="fold_available">Samsung lists 8160 × 6120. This test requests a single YUV image. If refused, the camera returns to 12 MP.</string>
+    <string name="fold_trying">50 MP · Samsung test</string>
+    <string name="fold_received">8160 × 6120 received</string>
+    <string name="fold_rejected">Test failed · 12 MP</string>
+    <string name="fold_unavailable">In Photo mode, use 1× and 4:3 with RAW off. The Samsung test requires an 8160 × 6120 picture output and a 4080 × 3060 standard stream. A preview or RAW entry alone is insufficient.</string>
 </resources>
