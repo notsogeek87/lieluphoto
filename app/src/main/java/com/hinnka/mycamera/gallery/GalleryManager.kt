@@ -1254,7 +1254,8 @@ object GalleryManager {
         sourceFile: File,
         dateTaken: Long?,
     ): Uri? {
-        if (!sourceFile.exists() || sourceFile.length() <= 0L) {
+        val expectedBytes = sourceFile.length()
+        if (!sourceFile.isFile || expectedBytes <= 0L) {
             PLog.e(TAG, "Cannot export missing or empty file: ${sourceFile.absolutePath}")
             return null
         }
@@ -1272,7 +1273,10 @@ object GalleryManager {
             }
         val written = writeToPhotoExportUri(context, uri) { output ->
             sourceFile.inputStream().use { input ->
-                input.copyTo(output)
+                val copied = input.copyTo(output)
+                check(copied == expectedBytes) {
+                    "Incomplete export for $displayName: copied $copied of $expectedBytes bytes"
+                }
             }
         }
         if (!written) {
@@ -1761,15 +1765,19 @@ object GalleryManager {
             val filename =
                 "${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(date))}$withSuffix.jpg"
 
-            FileOutputStream(tempExportFile).use { outputStream ->
-                writeFinalJpeg(bitmap, outputStream, photoQuality)
-            }
-            ExifWriter.writeExif(
-                tempExportFile, metadata.toCaptureInfo().copy(
+            val encoded = writeExportJpeg(
+                bitmap = bitmap,
+                outputFile = tempExportFile,
+                quality = photoQuality,
+                captureInfo = metadata.toCaptureInfo().copy(
                     imageWidth = bitmap.width,
-                    imageHeight = bitmap.height
-                )
+                    imageHeight = bitmap.height,
+                ),
             )
+            if (!encoded) {
+                PLog.e(TAG, "Failed to encode embedded-gainmap JPEG for $id")
+                return false
+            }
             val uri = exportFileToConfiguredPhotoStorage(
                 context = context,
                 destination = destination,
