@@ -151,6 +151,26 @@ object CameraUtils {
         }
     }
     
+    /** Separate Camera2 stream table for unbinned still capture on Android 12+. */
+    fun maximumResolution50Size(
+        characteristics: CameraCharacteristics,
+        aspectRatio: AspectRatio,
+        format: Int,
+    ): Size? {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return null
+        if (characteristics.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+                ?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR) != true
+        ) return null
+        val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION)
+            ?: return null
+        val ratio = aspectRatio.getValue(true)
+        return (map.getOutputSizes(format).orEmpty().toList() +
+                map.getHighResolutionOutputSizes(format).orEmpty().toList())
+            .filter { it.width.toLong() * it.height in 45_000_000L..57_500_000L }
+            .filter { abs(it.width.toFloat() / it.height - ratio) < 0.01 }
+            .maxByOrNull { it.width.toLong() * it.height }
+    }
+
     val MegapixelChoices = listOf(12, 24, 50)
 
     /** Définitions (Mpx) réellement distinctes que ce capteur peut fournir pour ce format. */
@@ -164,7 +184,8 @@ object CameraUtils {
         for (target in MegapixelChoices) {
             val size = getBestCaptureSize(characteristics, aspectRatio, format, target)
             val megapixels = size.width.toLong() * size.height / 1_000_000.0
-            if (size != lastSize && megapixels >= target * 0.7) {
+            val matchesTarget = if (target == 50) megapixels in 45.0..57.5 else megapixels >= target * 0.7
+            if (size != lastSize && matchesTarget) {
                 result.add(target)
                 lastSize = size
             }
@@ -180,6 +201,8 @@ object CameraUtils {
         val jpegMax: Size?,
         val ultraHighResCapability: Boolean,
         val maxResolutionModeMax: Size?,
+        val maximumYuv: Size?,
+        val maximumJpeg: Size?,
         val vendorMax: Size?,
     )
 
@@ -188,16 +211,18 @@ object CameraUtils {
         val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
         val yuv = ImageFormat.YUV_420_888
         var ultraHigh = false
-        var maxResMax: Size? = null
+        var maximumYuv: Size? = null
+        var maximumJpeg: Size? = null
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
             ultraHigh = characteristics.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
                 ?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR) == true
             val maxMap = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION)
-            maxResMax = listOfNotNull(
-                maxMap?.getOutputSizes(ImageFormat.JPEG)?.toList().largest(),
-                maxMap?.getOutputSizes(yuv)?.toList().largest(),
-                maxMap?.getHighResolutionOutputSizes(yuv)?.toList().largest(),
-            ).maxByOrNull { it.width.toLong() * it.height }
+            fun largestOutput(format: Int) = listOfNotNull(
+                maxMap?.getOutputSizes(format)?.toList().largest(),
+                maxMap?.getHighResolutionOutputSizes(format)?.toList().largest(),
+            ).largest()
+            maximumYuv = largestOutput(yuv)
+            maximumJpeg = largestOutput(ImageFormat.JPEG)
         }
         return ResolutionDiagnostic(
             pixelArray = characteristics.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE),
@@ -208,7 +233,9 @@ object CameraUtils {
                 map?.getHighResolutionOutputSizes(ImageFormat.JPEG)?.toList().largest(),
             ).maxByOrNull { it.width.toLong() * it.height },
             ultraHighResCapability = ultraHigh,
-            maxResolutionModeMax = maxResMax,
+            maxResolutionModeMax = listOfNotNull(maximumYuv, maximumJpeg).largest(),
+            maximumYuv = maximumYuv,
+            maximumJpeg = maximumJpeg,
             // Clés privées du constructeur (Samsung, Xiaomi, OPPO…) : là où se cachent souvent 24 / 50 Mpx.
             vendorMax = runCatching {
                 HighResolutionHelper.getHighResolutionConfigs(characteristics, HighResolutionHelper.MP_12)

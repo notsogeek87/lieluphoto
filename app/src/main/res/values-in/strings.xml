@@ -1374,7 +1374,7 @@
     <string name="quick_megapixels_diag_yes">ya</string>
     <string name="quick_megapixels_diag_no">tidak</string>
     <string name="quick_megapixels_diag_body">Sensor (piksel fisik): %1$s\nUkuran yang dipakai sekarang: %2$s\nUkuran YUV resolusi tinggi tambahan: %3$s\nUkuran JPEG terbesar: %4$s\nMode sensor resolusi maksimum: %5$s (hingga %6$s)\nUkuran yang diekspos lewat kunci vendor: %7$s\n\n%8$s</string>
-    <string name="quick_megapixels_diag_cause_max_mode">Penyebab: sensor Anda dapat mencapai %1$s, tetapi hanya lewat mode khusus \"resolusi maksimum\", yang belum dipakai aplikasi ini untuk foto biasa. Karena itu hanya ukuran ini yang tersedia.</string>
+    <string name="quick_megapixels_diag_cause_max_mode">Camera2 melaporkan resolusi maksimum %1$s. Mode asli 50 MP memerlukan format, rasio aspek, dan sesi kamera yang kompatibel.</string>
     <string name="quick_megapixels_diag_cause_jpeg_only">Penyebab: ponsel hanya menyediakan ukuran besar (%1$s) dalam JPEG lewat aplikasi kameranya sendiri, bukan sebagai aliran yang bisa dipakai aplikasi. Di sini hanya ukuran ini yang tersedia.</string>
     <string name="quick_megapixels_diag_cause_binning">Penyebab: ponsel tidak menyediakan ukuran lain untuk aplikasi. Sensor beresolusi tinggi biasanya menggabungkan 4 piksel menjadi 1 (binning) untuk foto 12 MP yang lebih bersih; resolusi penuh disediakan untuk aplikasi kamera pabrikan.</string>
     <string name="quick_megapixels_diag_cause_vendor">Penyebab: ponsel Anda mencantumkan ukuran lebih besar (%1$s) lewat kunci vendor privat, yang belum dipakai aplikasi ini. Aplikasi kamera pabrikan memakainya; memakainya di sini memerlukan mode pengambilan khusus.</string>

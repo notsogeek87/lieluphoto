@@ -1566,7 +1566,10 @@ fun CameraScreen(
                                         .clickable(enabled = !state.isCapturing && !previewTransitionActive) {
                                             val choices = state.availableMegapixels
                                             val next = choices[(choices.indexOf(megapixels) + 1) % choices.size]
-                                            runPreviewTransition { viewModel.setCaptureMegapixels(next) }
+                                            runPreviewTransition {
+                                                viewModel.setJpgMultiFrameDenoiseOutputScale(1f)
+                                                viewModel.setCaptureMegapixels(next)
+                                            }
                                         }
                                 ) {
                                     Text(

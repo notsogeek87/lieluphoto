@@ -310,6 +310,8 @@ class Camera2Controller(private val context: Context) {
     private var previewSurface: Surface? = null
     private var previewSurfaceTexture: SurfaceTexture? = null
     private var imageReader: ImageReader? = null
+    private var maximumResolutionCameraId: String? = null
+    private val rejectedMaximumResolution = mutableSetOf<String>()
     private var stabilizationImageReader: StabilizationImageReader? = null
 
     // 降噪等级 (0=Off, 1=Fast, 2=High Quality, 3=ZSL, 4=Minimal)
@@ -2816,6 +2818,7 @@ class Camera2Controller(private val context: Context) {
             previewSurfaceTexture = surfaceTexture
             previewSurface = Surface(surfaceTexture)
 
+            maximumResolutionCameraId = null
             if (captureMode == CaptureMode.PHOTO) {
                 val aspectRatio = state.value.aspectRatio
                 val effectivelyUseRaw = _state.value.wantsRawCapture && isRawSupported
@@ -2859,7 +2862,7 @@ class Camera2Controller(private val context: Context) {
                 }
                 previewSize = CameraUtils.getFixedPreviewSize(outputCharacteristicsForStreams, aspectRatio)
                 surfaceTexture.setDefaultBufferSize(previewSize.width, previewSize.height)
-                val captureSize = if (rawOutput != null) {
+                val standardSize = if (rawOutput != null) {
                     rawOutput.size
                 } else {
                     CameraUtils.getBestCaptureSize(
@@ -2869,10 +2872,24 @@ class Camera2Controller(private val context: Context) {
                         _state.value.captureMegapixels
                     )
                 }
+                val maximumSize = if (rawOutput == null &&
+                    outputCameraIdForStreams !in rejectedMaximumResolution
+                ) {
+                    runCatching {
+                        CameraUtils.maximumResolution50Size(outputCharacteristicsForStreams, aspectRatio, captureFormat)
+                    }.onFailure { PLog.w(TAG, "Cannot query maximum resolution", it) }.getOrNull()
+                } else null
+                val captureSize = if (maximumSize != null && _state.value.captureMegapixels == 50 &&
+                    standardSize.width.toLong() * standardSize.height !in 45_000_000L..57_500_000L
+                ) {
+                    maximumResolutionCameraId = outputCameraIdForStreams
+                    maximumSize
+                } else standardSize
                 val availableMegapixels = if (rawOutput != null) {
                     emptyList()
                 } else {
                     CameraUtils.availableMegapixels(outputCharacteristicsForStreams, aspectRatio, captureFormat)
+                        .let { if (maximumSize != null && 50 !in it) it + 50 else it }
                 }
 
                 val isP3Supported = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -3303,7 +3320,11 @@ class Camera2Controller(private val context: Context) {
                     add(createOutputConfiguration(eisSurface))
                 }
                 reader?.surface?.let { captureSurface ->
-                    add(createOutputConfiguration(captureSurface))
+                    add(createOutputConfiguration(captureSurface).apply {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && maximumResolutionCameraId != null) {
+                            addSensorPixelModeUsed(CameraCharacteristics.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION)
+                        }
+                    })
                 }
             }
             val sessionConfig = SessionConfiguration(
@@ -3344,6 +3365,7 @@ class Camera2Controller(private val context: Context) {
                         ) {
                             return
                         }
+                        if (retryStandardResolution(openGeneration)) return
                         if (retryPreviewSessionWithoutPhysicalOutput("photo configure failed", openGeneration)) {
                             return
                         }
@@ -3373,6 +3395,7 @@ class Camera2Controller(private val context: Context) {
             ) {
                 return
             }
+            if (retryStandardResolution(openGeneration)) return
             if (retryPreviewSessionWithoutPhysicalOutput(
                     "create session illegal state: ${e.message}",
                     openGeneration
@@ -3391,6 +3414,7 @@ class Camera2Controller(private val context: Context) {
             ) {
                 return
             }
+            if (retryStandardResolution(openGeneration)) return
             if (retryPreviewSessionWithoutPhysicalOutput(
                     "create session exception: ${e.message}",
                     openGeneration
@@ -3598,6 +3622,17 @@ class Camera2Controller(private val context: Context) {
             openGeneration = openGeneration
         )
         return true
+    }
+
+    private fun retryStandardResolution(openGeneration: Long): Boolean {
+        val cameraId = maximumResolutionCameraId ?: return false
+        val texture = previewSurfaceTexture ?: return false
+        val handler = cameraHandler ?: return false
+        if (openGeneration != cameraOpenGeneration || !rejectedMaximumResolution.add(cameraId)) return false
+        PLog.w(TAG, "Maximum resolution session rejected for $cameraId, reopening in standard mode")
+        return handler.post {
+            if (openGeneration == cameraOpenGeneration) openCamera(texture)
+        }
     }
 
     private fun retryPreviewSessionWithoutPhysicalOutput(
@@ -4022,7 +4057,11 @@ class Camera2Controller(private val context: Context) {
             builder.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, faceDetectMode)
         }
 
-        if (disableZslForHdrCapture) {
+        val maximumResolution = isCapture && maximumResolutionCameraId != null
+        if (maximumResolution && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.set(CaptureRequest.SENSOR_PIXEL_MODE, CameraCharacteristics.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION)
+        }
+        if (disableZslForHdrCapture || maximumResolution) {
             setZslDisabledIfSupported(builder)
         }
         applyVendorCaptureSettings(builder, isCapture)
@@ -9592,7 +9631,7 @@ class Camera2Controller(private val context: Context) {
             val isRawCapture = isRawCaptureReader(imageReader)
             val captureBuilder = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                 imageReader?.surface?.let { addTarget(it) }
-                if (!isRawCapture && shouldMirrorStillCaptureToPreview()) {
+                if (!isRawCapture && maximumResolutionCameraId == null && shouldMirrorStillCaptureToPreview()) {
                     previewSurface?.let { addTarget(it) }
                 } else if (isRawCapture) {
                     PLog.d(TAG, "RAW burst capture uses RAW target only to avoid unstable RAW+preview still requests")

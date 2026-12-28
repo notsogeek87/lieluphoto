@@ -234,10 +234,9 @@ fun CameraTopSheet(
                                 onNativeChange = onCaptureMegapixelsChange,
                                 onFusionChange = { scale ->
                                     // La fusion multi-image n'agit que si la réduction du bruit multi-image est active.
-                                    if (!useJpgMax) onJpgMaxToggle(true)
+                                    if (scale > 1f && !useJpgMax) onJpgMaxToggle(true)
                                     onFusionScaleChange(scale)
                                 },
-                                onInfoClick = { quickInfo = QuickInfo(R.string.quick_megapixels_title, R.string.quick_info_megapixels) },
                                 modifier = itemModifier
                             )
                         }
@@ -824,7 +823,6 @@ private fun MegapixelsQuickSetting(
     fusionScale: Float,
     onNativeChange: (Int) -> Unit,
     onFusionChange: (Float) -> Unit,
-    onInfoClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -845,10 +843,18 @@ private fun MegapixelsQuickSetting(
     if (showDiagnostic) {
         AlertDialog(
             onDismissRequest = { showDiagnostic = false },
-            title = { Text(text = stringResource(R.string.quick_megapixels_diag_title)) },
+            title = { Text(text = stringResource(R.string.quick_megapixels_title)) },
             text = {
                 Text(
-                    text = resolutionDiagnosticText(captureSize, diagnostic),
+                    text = listOf(
+                        "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}",
+                        options.joinToString(" · ") { option ->
+                            val label = context.getString(R.string.capture_megapixels_label, option.megapixels)
+                            if (option.isNative) label else "$label (${context.getString(R.string.quick_megapixels_fusion)})"
+                        },
+                        resolutionDiagnosticText(captureSize, diagnostic, availableMegapixels),
+                        stringResource(R.string.quick_info_megapixels),
+                    ).filter { it.isNotBlank() }.joinToString("\n\n"),
                     modifier = Modifier.verticalScroll(rememberScrollState())
                 )
             },
@@ -892,7 +898,7 @@ private fun MegapixelsQuickSetting(
                 showDiagnostic = true
             }
         },
-        onInfoClick = onInfoClick,
+        onInfoClick = { showDiagnostic = true },
         modifier = modifier
     )
 }
@@ -1263,7 +1269,8 @@ private fun AdvancedSectionHeader(
 @Composable
 private fun resolutionDiagnosticText(
     captureSize: android.util.Size?,
-    d: com.hinnka.mycamera.camera.CameraUtils.ResolutionDiagnostic?
+    d: com.hinnka.mycamera.camera.CameraUtils.ResolutionDiagnostic?,
+    availableMegapixels: List<Int>,
 ): String {
     val noneLabel = stringResource(R.string.quick_megapixels_diag_none)
     fun android.util.Size?.label(): String = this?.let {
@@ -1274,6 +1281,7 @@ private fun resolutionDiagnosticText(
     if (d == null) return stringResource(R.string.quick_megapixels_single, captureSize.label())
     val current = captureSize.pixels()
     val conclusion = when {
+        50 in availableMegapixels -> ""
         d.ultraHighResCapability && d.maxResolutionModeMax.pixels() > current * 1.5 ->
             stringResource(R.string.quick_megapixels_diag_cause_max_mode, d.maxResolutionModeMax.label())
         d.vendorMax.pixels() > current * 1.5 ->
@@ -1291,7 +1299,7 @@ private fun resolutionDiagnosticText(
         stringResource(
             if (d.ultraHighResCapability) R.string.quick_megapixels_diag_yes else R.string.quick_megapixels_diag_no
         ),
-        d.maxResolutionModeMax.label(),
+        d.maxResolutionModeMax.label() + "\nYUV · MAX  ${d.maximumYuv.label()}\nJPEG · MAX  ${d.maximumJpeg.label()}",
         d.vendorMax.label(),
         conclusion
     )

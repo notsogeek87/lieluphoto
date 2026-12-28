@@ -1374,7 +1374,7 @@
     <string name="quick_megapixels_diag_yes">예</string>
     <string name="quick_megapixels_diag_no">아니요</string>
     <string name="quick_megapixels_diag_body">센서(물리 픽셀): %1$s\n현재 사용 크기: %2$s\n추가 고해상도 YUV 크기: %3$s\n최대 JPEG 크기: %4$s\n최대 해상도 센서 모드: %5$s (최대 %6$s)\n제조사 키로 노출된 크기: %7$s\n\n%8$s</string>
-    <string name="quick_megapixels_diag_cause_max_mode">원인: 센서는 %1$s까지 가능하지만 특수한 \"최대 해상도\" 모드에서만 가능하며, 이 앱은 아직 일반 사진에 이 모드를 쓰지 않습니다. 그래서 이 크기만 제공됩니다.</string>
+    <string name="quick_megapixels_diag_cause_max_mode">Camera2 최대 해상도는 %1$s입니다. 기본 50 MP 촬영은 호환되는 형식, 화면 비율 및 카메라 세션이 필요합니다.</string>
     <string name="quick_megapixels_diag_cause_jpeg_only">원인: 휴대폰이 큰 크기(%1$s)를 앱이 쓸 수 있는 스트림이 아니라 자체 카메라 앱의 JPEG로만 제공합니다. 여기서는 이 크기만 가능합니다.</string>
     <string name="quick_megapixels_diag_cause_binning">원인: 휴대폰이 앱에 다른 크기를 제공하지 않습니다. 고화소 센서는 보통 4개 픽셀을 1개로 합쳐(비닝) 더 깨끗한 12MP 사진을 만들며, 전체 해상도는 제조사 카메라 앱 전용입니다.</string>
     <string name="quick_megapixels_diag_cause_vendor">원인: 휴대폰이 비공개 제조사 키로 더 큰 크기(%1$s)를 제공하지만 이 앱은 아직 이를 쓰지 않습니다. 제조사 카메라 앱은 이 키를 쓰며, 여기서 쓰려면 전용 촬영 모드가 필요합니다.</string>

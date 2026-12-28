@@ -1374,7 +1374,7 @@
     <string name="quick_megapixels_diag_yes">sim</string>
     <string name="quick_megapixels_diag_no">não</string>
     <string name="quick_megapixels_diag_body">Sensor (pixels físicos): %1$s\nTamanho usado agora: %2$s\nTamanhos YUV extras de alta resolução: %3$s\nMaior tamanho JPEG: %4$s\nModo de sensor de resolução máxima: %5$s (até %6$s)\nTamanhos expostos por chaves do fabricante: %7$s\n\n%8$s</string>
-    <string name="quick_megapixels_diag_cause_max_mode">Causa: seu sensor chega a %1$s, mas só no modo especial de “resolução máxima”, que este app ainda não usa nas fotos normais. Por isso só este tamanho é oferecido.</string>
+    <string name="quick_megapixels_diag_cause_max_mode">O Camera2 informa até %1$s em resolução máxima. A captura nativa de 50 MP exige formato, proporção e sessão de câmera compatíveis.</string>
     <string name="quick_megapixels_diag_cause_jpeg_only">Causa: o telefone só oferece o tamanho grande (%1$s) em JPEG, pelo próprio app de câmera, e não como fluxo utilizável pelos apps. Aqui só este tamanho está disponível.</string>
     <string name="quick_megapixels_diag_cause_binning">Causa: o telefone não expõe outro tamanho aos apps. Sensores de muitos megapixels costumam juntar 4 pixels em 1 (binning) para fotos de 12 MP mais limpas; a resolução total fica reservada ao app de câmera do fabricante.</string>
     <string name="quick_megapixels_diag_cause_vendor">Causa: seu telefone lista um tamanho maior (%1$s) por chaves privadas do fabricante, que este app ainda não usa. O app de câmera do fabricante as usa; usá-las aqui exige um modo de captura dedicado.</string>
