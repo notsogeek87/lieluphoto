@@ -2,6 +2,7 @@ package com.hinnka.mycamera.ui.camera
 
 import com.hinnka.mycamera.camera.CameraUtils.FoldMode
 import com.hinnka.mycamera.camera.CameraUtils.FoldOutput
+import com.hinnka.mycamera.camera.CameraUtils.JpegStage
 
 import com.hinnka.mycamera.raw.fotufilm.FotufilmDocument
 import android.media.AudioDeviceInfo
@@ -877,11 +878,24 @@ private fun MegapixelsQuickSetting(
                     text = listOf(
                         "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}",
                         foldStatus,
+                        diagnostic?.jpegReport?.let { report ->
+                            val detail = when (report.stage) {
+                                JpegStage.WRITE -> R.string.fold_write
+                                JpegStage.INVALID -> R.string.fold_invalid
+                                JpegStage.INDEX -> R.string.fold_index
+                                JpegStage.PRIVATE -> R.string.fold_private
+                                JpegStage.EXPORT_FAILED -> R.string.fold_export_failed
+                                JpegStage.EXPORTED -> R.string.fold_exported
+                            }
+                            val size = if (report.width > 0) "${report.width} × ${report.height}" else "—"
+                            stringResource(R.string.fold_direct, size, report.bytes, stringResource(detail))
+                        } ?: "",
                         if (fold != null) diagnostic.foldResults.entries.joinToString("\n") { (type, result) ->
                             val message = when (result) {
                                 FoldMode.RECEIVED -> R.string.fold_received
                                 FoldMode.CAPTURE_FAILED -> R.string.fold_capture_failed
                                 FoldMode.SAVE_FAILED -> R.string.fold_save_failed
+                                FoldMode.OTHER_SIZE -> R.string.fold_other_size
                                 else -> R.string.fold_rejected
                             }
                             type.name + " · " + context.getString(message)
@@ -924,6 +938,10 @@ private fun MegapixelsQuickSetting(
     QuickSettingValue(
         title = stringResource(R.string.quick_megapixels_title),
         value = if (foldActive) foldStatus else if (fold != null && fusionSelected == null &&
+            diagnostic.foldResults.entries.lastOrNull()?.value == FoldMode.OTHER_SIZE
+        ) {
+            stringResource(R.string.fold_other_size)
+        } else if (fold != null && fusionSelected == null &&
             diagnostic.foldResults.entries.lastOrNull()?.value in listOf(
                 FoldMode.REJECTED, FoldMode.CAPTURE_FAILED, FoldMode.SAVE_FAILED
             )

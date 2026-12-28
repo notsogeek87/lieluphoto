@@ -199,7 +199,17 @@ object CameraUtils {
         JPEG(33, ImageFormat.JPEG), RAW(32, ImageFormat.RAW_SENSOR)
     }
 
-    enum class FoldMode { AVAILABLE, TRYING, RECEIVED, REJECTED, CAPTURE_FAILED, SAVE_FAILED }
+    enum class FoldMode { AVAILABLE, TRYING, RECEIVED, REJECTED, CAPTURE_FAILED, SAVE_FAILED, OTHER_SIZE }
+
+    enum class JpegStage { WRITE, INVALID, INDEX, PRIVATE, EXPORT_FAILED, EXPORTED }
+    data class JpegReport(
+        val stage: JpegStage,
+        val bytes: Long = 0,
+        val width: Int = 0,
+        val height: Int = 0,
+    ) {
+        val fullSize: Boolean get() = maxOf(width, height) == 8160 && minOf(width, height) == 6120
+    }
 
     data class ResolutionDiagnostic(
         val foldMode: FoldMode? = null,
@@ -207,6 +217,7 @@ object CameraUtils {
         val foldOutput: FoldOutput? = null,
         val foldResults: Map<FoldOutput, FoldMode> = emptyMap(),
         val foldGeneration: Long = 0,
+        val jpegReport: JpegReport? = null,
         val foldCameraId: String? = null,
         val pixelArray: Size?,
         val yuvStandardMax: Size?,

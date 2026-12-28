@@ -312,6 +312,7 @@ class Camera2Controller(private val context: Context) {
     private var imageReader: ImageReader? = null
     @Volatile private var foldRequest: Pair<String, CameraUtils.FoldOutput>? = null
     private var activeFoldOutput: CameraUtils.FoldOutput? = null
+    private val jpegReports = mutableMapOf<String, CameraUtils.JpegReport>()
     private val foldResults = mutableMapOf<String, Map<CameraUtils.FoldOutput, CameraUtils.FoldMode>>()
     private var activeFoldCamera: String? = null
 
@@ -334,11 +335,16 @@ class Camera2Controller(private val context: Context) {
         }
     }
 
-    fun finishFoldSave(shot: CameraState, saved: Boolean) {
+    fun finishFoldSave(shot: CameraState, saved: Boolean, report: CameraUtils.JpegReport?) {
         val d = shot.resolutionDiagnostic ?: return
         if (!shot.foldCaptureActive) return
         cameraHandler?.post {
             if (d.foldGeneration != cameraOpenGeneration || activeFoldCamera == null) return@post
+            if (report != null) jpegReports[checkNotNull(activeFoldCamera)] = report
+            if (saved && report != null && !report.fullSize) {
+                retryStandardResolution(cameraOpenGeneration, CameraUtils.FoldMode.OTHER_SIZE)
+                return@post
+            }
             if (!saved) {
                 retryStandardResolution(cameraOpenGeneration, CameraUtils.FoldMode.SAVE_FAILED)
                 return@post
@@ -347,6 +353,7 @@ class Camera2Controller(private val context: Context) {
             _state.update { current ->
                 current.copy(resolutionDiagnostic = d.copy(
                     foldMode = CameraUtils.FoldMode.RECEIVED,
+                    jpegReport = jpegReports[d.foldCameraId],
                     foldResults = foldResults[d.foldCameraId].orEmpty()
                 ))
             }
@@ -791,7 +798,8 @@ class Camera2Controller(private val context: Context) {
         ) return
         if (shot.reader === imageReader && activeFoldCamera != null) {
             if (shot.frames.values.any { it.image.sourceFormat != shot.reader.imageFormat ||
-                    it.image.width != 8160 || it.image.height != 6120 }) {
+                    (it.image.sourceFormat != ImageFormat.JPEG &&
+                        (it.image.width != 8160 || it.image.height != 6120)) }) {
                 failPhotoCapture(shot, "Unexpected Samsung picture dimensions")
                 return
             }
@@ -2978,6 +2986,7 @@ class Camera2Controller(private val context: Context) {
                         CameraUtils.describeResolutionSupport(outputCharacteristicsForStreams).copy(
                             foldMode = foldMode, foldFormats = foldFormats, foldCameraId = outputCameraIdForStreams,
                             foldGeneration = openGeneration, foldOutput = output,
+                            jpegReport = jpegReports[outputCameraIdForStreams],
                             foldResults = foldResults[outputCameraIdForStreams].orEmpty()
                         )
                     }.getOrNull()
@@ -8854,7 +8863,9 @@ class Camera2Controller(private val context: Context) {
             val captureBuilder = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                 addTarget(reader.surface)
                 if (reader.imageFormat == ImageFormat.JPEG) {
-                    set(CaptureRequest.JPEG_ORIENTATION, 0)
+                    val sensor = currentState.getCurrentCameraInfo()?.sensorOrientation ?: 0
+                    val rotation = OrientationObserver.captureRotationDegrees.toInt()
+                    set(CaptureRequest.JPEG_ORIENTATION, (sensor + rotation + 360) % 360)
                     set(CaptureRequest.JPEG_QUALITY, 98.toByte())
                 }
 
