@@ -1418,7 +1418,7 @@
     <string name="quick_megapixels_diag_cause_max_mode">Camera2 reports up to %1$s in maximum resolution mode. Native 50 MP requires a compatible format, aspect ratio and camera session.</string>
     <string name="quick_megapixels_diag_cause_jpeg_only">Cause: the phone only offers the large size (%1$s) as JPEG, through its own camera app, not as a stream apps can use. Only this size is available here.</string>
     <string name="quick_megapixels_diag_cause_binning">Cause: the phone exposes no other size to apps. High-megapixel sensors usually combine 4 pixels into 1 (binning) to get cleaner 12 MP photos; the full resolution is reserved for the manufacturer\'s camera app.</string>
-    <string name="quick_megapixels_diag_cause_vendor">Cause: your phone lists a larger size (%1$s) through private manufacturer keys, which this app does not use yet. The manufacturer\'s own camera app uses them; using them here requires a dedicated capture mode.</string>
+    <string name="quick_megapixels_diag_cause_vendor">The manufacturer lists %1$s in private metadata. This does not guarantee capture at that size. Multi-frame fusion combines several shots and enlarges the result.</string>
     <string name="quick_megapixels_fusion">multi-frame</string>
     <string name="quick_megapixels_switching_fusion">Switching to ~%1$d MP (several photos merged and enlarged)…</string>
     <string name="qr_code_detected">QR code</string>
@@ -1576,22 +1576,4 @@
     <string name="fotufilm_value_minutes">%1$s min</string>
     <string name="fotufilm_value_years">%1$s yr</string>
     <!-- /Fotufilm controls -->
-    <string name="fold_test">Test %1$s 50 MP</string>
-    <string name="fold_back">Return to 12 MP</string>
-    <string name="fold_available">Choose JPEG or RAW for a single 8160 × 6120 capture. On failure, the camera returns to 12 MP.</string>
-    <string name="fold_trying">50 MP test</string>
-    <string name="fold_received">8160 × 6120 saved</string>
-    <string name="fold_rejected">Session failed</string>
-    <string name="fold_unavailable">In Photo mode, use 1× and 4:3 with RAW off. The Samsung test requires an 8160 × 6120 picture output and a 4080 × 3060 standard stream. A preview or RAW entry alone is insufficient.</string>
-    <string name="fold_capture_failed">Capture failed</string>
-    <string name="fold_save_failed">Processing or save failed</string>
-    <string name="fold_fallback">%1$s failed · 12 MP</string>
-    <string name="fold_direct">Last direct JPEG · %1$s · %2$d bytes\n%3$s</string>
-    <string name="fold_write">Write failed</string>
-    <string name="fold_invalid">Unreadable JPEG header</string>
-    <string name="fold_index">File saved, gallery registration failed</string>
-    <string name="fold_private">Saved in LieluPhoto</string>
-    <string name="fold_export_failed">Saved in LieluPhoto, export failed</string>
-    <string name="fold_exported">Original JPEG exported</string>
-    <string name="fold_other_size">Other size saved · back to 12 MP</string>
 </resources>

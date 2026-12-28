@@ -395,7 +395,7 @@
     <string name="quick_info_management">Gérez vos rendus (LUT), cadres et préréglages : importer, supprimer, réorganiser.</string>
     <string name="quick_megapixels_title">Résolution</string>
     <string name="quick_megapixels_unavailable">Max uniquement</string>
-    <string name="quick_info_megapixels">Taille de la photo en mégapixels (Mpx). Touchez pour passer d\'une taille à l\'autre. La taille native est celle que le téléphone donne aux applications (souvent 12 Mpx). 24 et 50 Mpx ne sont pas disponibles en natif pour les applications sur beaucoup de téléphones : ils sont produits en fusionnant plusieurs photos puis en agrandissant le résultat (multi-image), ce qui active la réduction du bruit multi-image. Plus de détails qu\'en 12 Mpx, mais des fichiers plus lourds et un traitement plus long. Sans effet en mode Pro (RAW).</string>
+    <string name="quick_info_megapixels">Touchez Résolution pour changer de définition. Les dimensions en pixels indiquent la taille de capture. Avec la fusion, plusieurs prises sont combinées puis agrandies. Le traitement prend plus de temps et les sujets en mouvement peuvent perdre en netteté. Ce réglage est indisponible en mode Pro (RAW).</string>
     <string name="camera_video_fps_unavailable">Enregistrement impossible : l\'appareil photo n\'a pas fourni de plages de fréquence d\'images valides.</string>
     <string name="toolbox_title">Boîte à outils</string>
     <string name="toolbox_description">Outils pratiques et fonctions créatives</string>
@@ -1376,7 +1376,7 @@
     <string name="quick_megapixels_diag_cause_max_mode">Camera2 annonce jusqu’à %1$s en résolution maximale. Le mode 50 Mpx natif nécessite un format, un cadrage et une session caméra compatibles.</string>
     <string name="quick_megapixels_diag_cause_jpeg_only">Cause : le téléphone ne propose la grande taille (%1$s) qu\'en JPEG, via sa propre application photo, et pas comme flux utilisable par les applications. Seule cette taille est disponible ici.</string>
     <string name="quick_megapixels_diag_cause_binning">Cause : le téléphone n\'expose aucune autre taille aux applications. Les capteurs à beaucoup de mégapixels regroupent en général 4 pixels en 1 (binning) pour des photos de 12 Mpx plus propres ; la pleine résolution est réservée à l\'application photo du constructeur.</string>
-    <string name="quick_megapixels_diag_cause_vendor">Cause : votre téléphone liste une taille plus grande (%1$s) via des clés privées du constructeur, que l\'application n\'utilise pas encore. L\'application photo du constructeur les utilise ; les exploiter ici demande un mode de capture dédié.</string>
+    <string name="quick_megapixels_diag_cause_vendor">Le constructeur indique %1$s dans ses métadonnées privées. Cette taille ne garantit pas une capture à cette définition. Les options « fusion multi-image » combinent plusieurs prises puis agrandissent le résultat.</string>
     <string name="quick_megapixels_fusion">fusion multi-image</string>
     <string name="quick_megapixels_switching_fusion">Passage à ~%1$d Mpx (plusieurs photos fusionnées puis agrandies)…</string>
     <string name="qr_code_detected">QR code</string>
@@ -1539,22 +1539,4 @@
     <string name="fotufilm_value_minutes">%1$s min</string>
     <string name="fotufilm_value_years">%1$s ans</string>
     <!-- /Fotufilm controls -->
-    <string name="fold_test">Tester %1$s 50 Mpx</string>
-    <string name="fold_back">Revenir à 12 Mpx</string>
-    <string name="fold_available">Choisissez JPEG ou RAW pour une prise unique de 8160 × 6120. En cas d’échec, la caméra revient à 12 Mpx.</string>
-    <string name="fold_trying">Essai 50 Mpx</string>
-    <string name="fold_received">8160 × 6120 enregistrés</string>
-    <string name="fold_rejected">Échec de la session</string>
-    <string name="fold_unavailable">En mode Photo, choisissez 1× et 4:3 avec RAW désactivé. Le test Samsung exige une sortie photo 8160 × 6120 et un flux standard 4080 × 3060. Une taille réservée à l’aperçu ou au RAW ne suffit pas.</string>
-    <string name="fold_capture_failed">Échec de la capture</string>
-    <string name="fold_save_failed">Échec du traitement ou de l’enregistrement</string>
-    <string name="fold_fallback">Échec %1$s · 12 Mpx</string>
-    <string name="fold_direct">Dernier JPEG direct · %1$s · %2$d octets\n%3$s</string>
-    <string name="fold_write">Échec de l’écriture</string>
-    <string name="fold_invalid">En-tête JPEG illisible</string>
-    <string name="fold_index">Fichier conservé, ajout à la galerie impossible</string>
-    <string name="fold_private">Enregistré dans LieluPhoto</string>
-    <string name="fold_export_failed">Enregistré dans LieluPhoto, échec de l’export</string>
-    <string name="fold_exported">JPEG original exporté</string>
-    <string name="fold_other_size">Autre taille enregistrée · retour à 12 Mpx</string>
 </resources>

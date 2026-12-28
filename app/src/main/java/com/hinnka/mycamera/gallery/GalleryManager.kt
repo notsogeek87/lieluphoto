@@ -5,8 +5,6 @@ import android.app.PendingIntent
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
-import com.hinnka.mycamera.camera.CameraUtils.JpegReport
-import com.hinnka.mycamera.camera.CameraUtils.JpegStage
 import android.graphics.*
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
@@ -2795,68 +2793,6 @@ object GalleryManager {
      * @param image 原始 Image (YUV420 或 RAW_SENSOR)
      * @param metadata 编辑元数据（LUT、边框等）
      */
-    // The stream size is only a request. Inspect the encoded JPEG before any rendering.
-    suspend fun saveDirectJpeg(
-        context: Context,
-        id: String,
-        image: SafeImage,
-        autoSave: Boolean,
-        processor: PhotoProcessor,
-    ): JpegReport = withContext(Dispatchers.IO) {
-        val temp = File(getPhotoDir(context, id, true), "capture.tmp.jpg")
-        val original = getPhotoFile(context, id)
-        var report = JpegReport(JpegStage.WRITE)
-        try {
-            image.use { frame ->
-                val bytes = frame.image.planes.single().buffer.duplicate()
-                bytes.rewind()
-                val count = bytes.remaining().toLong()
-                FileOutputStream(temp).use { stream ->
-                    while (bytes.hasRemaining()) check(stream.channel.write(bytes) > 0)
-                }
-                check(temp.length() == count)
-            }
-            report = JpegReport(JpegStage.INVALID, temp.length())
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(temp.absolutePath, bounds)
-            check(bounds.outMimeType == "image/jpeg" && bounds.outWidth > 0 && bounds.outHeight > 0)
-            report = JpegReport(JpegStage.WRITE, temp.length(), bounds.outWidth, bounds.outHeight)
-            check(temp.renameTo(original))
-            report = report.copy(stage = JpegStage.INDEX)
-            val rotated = runCatching { ExifInterface(original.absolutePath).rotationDegrees % 180 != 0 }
-                .getOrDefault(false)
-            val pending = _processingPhotos.value[id]?.photo?.metadata
-            val date = pending?.dateTaken ?: System.currentTimeMillis()
-            val metadata = MediaMetadata(
-                dateTaken = date, cameraId = pending?.cameraId, ratio = pending?.ratio,
-                width = if (rotated) report.height else report.width,
-                height = if (rotated) report.width else report.height
-            )
-            check(saveMetadata(context, id, metadata))
-            report = report.copy(stage = JpegStage.PRIVATE)
-            markProcessingPhotoDisplayReady(id, original, metadata)
-            if (autoSave) {
-                report = report.copy(stage = JpegStage.EXPORT_FAILED)
-                val filename = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date(date)) + "_Samsung.jpg"
-                val uri = exportFileToConfiguredPhotoStorage(
-                    context, resolvePhotoExportDestination(context), MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    filename, "image/jpeg", original, date
-                )
-                if (uri != null) {
-                    report = report.copy(stage = JpegStage.EXPORTED)
-                    updateMetadata(context, id) { it.copy(exportedUris = it.exportedUris + uri.toString()) }
-                }
-            }
-            updateThumbnail(context, id, processor, metadata)
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            PLog.e(TAG, "Direct JPEG failed at ${report.stage} for $id", e)
-        } finally {
-            temp.delete()
-        }
-        report
-    }
-
     suspend fun savePhoto(
         context: Context,
         photoId: String,

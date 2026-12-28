@@ -188,18 +188,6 @@ object HighResolutionHelper {
     /**
      * 根据设备厂商获取私有 Key 列表
      */
-    // Do not infer a still stream from preview or RAW metadata.
-    fun foldPictureFormats(characteristics: CameraCharacteristics): List<Int> {
-        if (!Build.MODEL.equals("SM-F971B", ignoreCase = true)) return emptyList()
-        return getVendorKeyList().filter { it.endsWith("PictureStreamConfigurations") }
-            .flatMap { key ->
-                val data = getVendorKeyValue(characteristics, key) ?: return@flatMap emptyList<Int>()
-                (0..data.size - 4 step 4).mapNotNull { i ->
-                    data[i].takeIf { data[i + 1] == 8160 && data[i + 2] == 6120 && data[i + 3] == 0 }
-                }
-            }.distinct()
-    }
-
     private fun getVendorKeyList(): List<String> {
         val manufacturer = (Build.MANUFACTURER ?: "unknown").lowercase()
         

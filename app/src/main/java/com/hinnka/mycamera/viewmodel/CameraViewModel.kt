@@ -2251,8 +2251,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 val shotSettings = settings
                 shotSettings.state = photo.state
-                val directJpeg = photo.frames.singleOrNull()?.image?.takeIf { it.sourceFormat == ImageFormat.JPEG }
-                if (directJpeg == null && photo.state.useLivePhoto) {
+                if (photo.state.useLivePhoto) {
                     val first = photo.frames.first()
                     shotSettings.livePhotoVideo = CompletableDeferred<Pair<File, Long>?>().also { deferred ->
                         cameraController.recordLivePhotoVideo(
@@ -2265,33 +2264,15 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 CaptureProcessingQueue.enqueue(photo.frames.map { it.image }) {
                     // Décidé avant le traitement : si l'IA va passer, l'export automatique attend sa fin.
-                    var jpegReport: CameraUtils.JpegReport? = null
-                    val aiWillRun = directJpeg == null && !shotSettings.multipleExposure &&
+                    val aiWillRun = !shotSettings.multipleExposure &&
                         runCatching { AiEnhanceModelManager.willEnhance(getApplication()) }.getOrDefault(false)
                     shotSettings.deferAutoSaveForAi = aiWillRun && shotSettings.preferences.autoSaveAfterCapture
                     try {
-                        if (directJpeg != null) {
-                            // Even a failed draft registration must not discard the sensor payload.
-                            runCatching { shotSettings.galleryRegistration.await() }
-                            jpegReport = GalleryManager.saveDirectJpeg(
-                                getApplication(), shotSettings.photoId, directJpeg,
-                                shotSettings.preferences.autoSaveAfterCapture, contentRepository.photoProcessor
-                            )
-                            if (jpegReport.stage in setOf(CameraUtils.JpegStage.PRIVATE,
-                                    CameraUtils.JpegStage.EXPORTED, CameraUtils.JpegStage.EXPORT_FAILED)) {
-                                markCapturedThumbnailSaved(shotSettings, shotSettings.photoId)
-                                _imageSavedEvent.emit(shotSettings.photoId)
-                            }
-                        } else {
-                            shotSettings.galleryRegistration.await()
-                            processCapturedPhoto(photo, shotSettings)
-                        }
+                        shotSettings.galleryRegistration.await()
+                        processCapturedPhoto(photo, shotSettings)
                     } finally {
                         // Si l'IA va améliorer la photo, elle reste « en traitement » (filigrane) jusqu'à
                         // la fin de l'amélioration, qui se fait hors de la file des prises.
-                        if (photo.state.foldCaptureActive) {
-                            cameraController.finishFoldSave(photo.state, shotSettings.savedPhotoId != null, jpegReport)
-                        }
                         val aiPending = shotSettings.savedPhotoId != null && aiWillRun
                         if (!aiPending) {
                             GalleryManager.finishProcessingPhoto(
@@ -5393,13 +5374,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
      * 设置是否显示直方图
      */
     /** Change la définition de la photo (12 / 24 / 50 Mpx) : la caméra est rouverte avec la nouvelle taille. */
-    fun selectFoldCapture(output: CameraUtils.FoldOutput?) {
-        if (state.value.isCapturing) return
-        if (output != null) setJpgMultiFrameDenoiseOutputScale(1f)
-        cameraController.selectFoldCapture(output)
-        reopenCamera()
-    }
-
     fun setCaptureMegapixels(megapixels: Int) {
         if (state.value.captureMegapixels == megapixels) return
         cameraController.setCaptureMegapixels(megapixels)
@@ -6614,10 +6588,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     exportDngWithRawExport = settings.preferences.exportDngWithRawExport,
                     capturePortraitMask = capturePortraitMask,
                 )
-            }
-            if (settings.state.foldCaptureActive && GalleryManager.getOriginalImageFile(context, photoId) == null) {
-                PLog.e(TAG, "No processed Samsung capture for $photoId")
-                return
             }
             PLog.d(TAG, "Image saved: $photoId, LUT: $lutIdToSave, Frame: $frameIdToSave")
             markCapturedThumbnailSaved(settings, photoId)
