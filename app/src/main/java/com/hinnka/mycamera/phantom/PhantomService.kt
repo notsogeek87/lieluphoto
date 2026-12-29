@@ -208,6 +208,8 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     private val recentRawPairDetections = mutableMapOf<String, Long>()
     private val activePhotoProcessJobs = mutableMapOf<String, Job>()
 
+    private data class SourceKey(val uri: Uri, val folder: String, val name: String)
+    private val exports = PhantomExportQueue<SourceKey, ProcessingInfo>()
     private var processingInfo: ProcessingInfo? by mutableStateOf(null)
     private val phantomPrefs = context.getSharedPreferences("phantom_controls", Context.MODE_PRIVATE)
     private enum class PhantomAi(val models: Set<AiModel>) {
@@ -381,52 +383,57 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                                 return@launch
                             }
 
-                            // 在延迟后再次检查，此时上一个任务可能已经更新了 processingInfo
-                            val info = processingInfo
-                            if (info != null
-                                && info.relativePath == relativePath
-                                && info.name == name
-                                && info.size >= size
-                                && info.hasSameSourceResolution(resolution)
-                            ) {
-                                PLog.d(TAG, "Ignore change for $path as it matches current state (size $size)")
-                                return@launch
-                            }
-                            if (info != null
-                                && info.relativePath == relativePath
-                                && info.newName == name
-                                && info.newSize >= size
-                                && info.hasSameSourceResolution(resolution)
-                            ) {
-                                PLog.d(TAG, "Ignore change for $path as it matches current state (size $size)")
-                                return@launch
-                            }
+                            exports.runExport(SourceKey(uri, relativePath, name)) { info ->
+                                if (info != null
+                                    && info.relativePath == relativePath
+                                    && info.name == name
+                                    && info.size >= size
+                                    && info.hasSameSourceResolution(resolution)
+                                ) {
+                                    PLog.d(TAG, "Ignore change for $path as it matches current state (size $size)")
+                                    return@runExport null
+                                }
+                                if (info != null
+                                    && info.relativePath == relativePath
+                                    && info.newName == name
+                                    && info.newSize >= size
+                                    && info.hasSameSourceResolution(resolution)
+                                ) {
+                                    PLog.d(TAG, "Ignore change for $path as it matches current state (size $size)")
+                                    return@runExport null
+                                }
 
-                            coroutineContext[Job]?.let { currentJob ->
-                                activePhotoProcessJobs[path] = currentJob
+                                coroutineContext[Job]?.let { currentJob ->
+                                    activePhotoProcessJobs[path] = currentJob
+                                }
+                                exportStarted = true
+                                photoProcessTask(
+                                    previous = info,
+                                    shotAi = shotAi,
+                                    shotAperture = shotAperture,
+                                    uri = uri,
+                                    name = name,
+                                    size = size,
+                                    relativePath = relativePath,
+                                    mimeType = mimeType,
+                                    sourceWidth = resolution?.width ?: width,
+                                    sourceHeight = resolution?.height ?: height
+                                )
                             }
-                            exportStarted = true
-                            photoProcessTask(
-                                shotAi = shotAi,
-                                shotAperture = shotAperture,
-                                uri = uri,
-                                name = name,
-                                size = size,
-                                relativePath = relativePath,
-                                mimeType = mimeType,
-                                sourceWidth = resolution?.width ?: width,
-                                sourceHeight = resolution?.height ?: height
-                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            PLog.e(TAG, "Phantom processing failed for $path", e)
                         } finally {
                             if (exportStarted) {
                                 if (activePhotoProcessJobs[path] === coroutineContext[Job]) {
                                     activePhotoProcessJobs.remove(path)
                                 }
                             }
-                            if (isJpegCandidate && rawJpegPairKey != null) {
-                                pendingJpegProcessPathsByPairKey.remove(rawJpegPairKey, path)
-                            }
                             if (processPhotoTaskMap[path] === coroutineContext[Job]) {
+                                if (isJpegCandidate && rawJpegPairKey != null) {
+                                    pendingJpegProcessPathsByPairKey.remove(rawJpegPairKey, path)
+                                }
                                 processPhotoTaskMap.remove(path)
                             }
                         }
@@ -638,6 +645,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     }
 
     private suspend fun photoProcessTask(
+        previous: ProcessingInfo?,
         shotAi: Set<AiModel>,
         shotAperture: Float?,
         uri: Uri,
@@ -647,8 +655,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         mimeType: String?,
         sourceWidth: Int,
         sourceHeight: Int
-    ) = withContext(Dispatchers.IO) {
-        var shouldNotifyGallery = false
+    ): ProcessingInfo? = withContext(Dispatchers.IO) {
         val userPreferencesRepository =
             ContentRepository.getInstance(context).userPreferencesRepository
         val availableLutList = ContentRepository.getInstance(context).getAvailableLuts()
@@ -661,7 +668,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         val computationalAperture = shotAperture?.let { value ->
             value.takeIf { it > 0f } ?: preferences?.defaultVirtualAperture?.takeIf { it > 0f } ?: 2.8f
         }
-        val existingPhotoId = if (processingInfo?.uri == uri) processingInfo?.photoId else null
+        val existingPhotoId = previous?.photoId
         val isRawSource = isRawMedia(name, mimeType)
         val photoId =
             GalleryManager.importPhoto(
@@ -671,7 +678,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 computationalAperture,
                 existingPhotoId
             ) ?: run {
-                return@withContext
+                return@withContext null
             }
         val creativeColorRecipeParams = lutId?.let {
             ContentRepository.getInstance(context).lutManager.loadColorRecipeParams(it)
@@ -692,33 +699,13 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 baselineLutId = null,
                 baselineColorRecipeParams = null,
             )
-        } ?: return@withContext
-        if (!isActive) return@withContext
+        } ?: return@withContext null
+        if (!isActive) return@withContext null
 
-        val currentProcessingInfo = processingInfo
-        if (currentProcessingInfo != null && currentProcessingInfo.uri == uri) {
-            processingInfo = currentProcessingInfo.copy(
-                photoId = photoId,
-                name = name,
-                size = size,
-                sourceWidth = sourceWidth,
-                sourceHeight = sourceHeight,
-                relativePath = relativePath,
-            )
-        } else if (currentProcessingInfo == null ||
-            name != currentProcessingInfo.name ||
-            relativePath != currentProcessingInfo.relativePath
-        ) {
-            processingInfo = ProcessingInfo(
-                uri = uri,
-                photoId = photoId,
-                name = name,
-                size = size,
-                sourceWidth = sourceWidth,
-                sourceHeight = sourceHeight,
-                relativePath = relativePath,
-            )
-        }
+        val sourceInfo = ProcessingInfo(
+            uri = uri, photoId = photoId, name = name, size = size,
+            sourceWidth = sourceWidth, sourceHeight = sourceHeight, relativePath = relativePath
+        )
 
         val tempExportFile = File(context.cacheDir, "temp_export_${System.nanoTime()}.jpg")
         try {
@@ -732,8 +719,8 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 enhance = if (shotAi.isEmpty()) null else { source ->
                     AiEnhanceModelManager.enhancePhantom(context, source, updatedMetadata.iso, shotAi)
                 }
-            ) ?: return@withContext
-            if (!isActive) return@withContext
+            ) ?: return@withContext null
+            if (!isActive) return@withContext null
 
             val videoFile = GalleryManager.getVideoFile(context, photoId)
             val photoFile = GalleryManager.getPhotoFile(context, photoId)
@@ -744,7 +731,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
             val thumbnail = createOverlayThumbnail(processedBitmap)
 
             FileOutputStream(tempExportFile).use { outputStream ->
-                processedBitmap.compress(Bitmap.CompressFormat.JPEG, 97, outputStream)
+                check(processedBitmap.compress(Bitmap.CompressFormat.JPEG, 97, outputStream))
             }
 
             ExifWriter.writeExif(
@@ -753,7 +740,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     imageHeight = exportedHeight
                 )
             )
-            if (!isActive) return@withContext
+            if (!isActive) return@withContext null
 
             var newSize = 0L
             var newName = name
@@ -762,15 +749,11 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 val lutName =
                     updatedMetadata.lutId?.let { ContentRepository.getInstance(context).lutManager.getLutInfo(it)?.getName() }
                 newName = buildPhantomExportName(name, lutName)
-
-                processingInfo = processingInfo?.copy(
-                    newName = newName,
-                    newSize = newSize
-                )
             }
 
             val writeUri = if (shouldSaveAsNew) {
-                createPhantomExportUri(uri, relativePath, newName) ?: return@withContext
+                previous?.newUri?.takeIf { it != uri }
+                    ?: createPhantomExportUri(relativePath, newName) ?: return@withContext null
             } else {
                 uri
             }
@@ -798,13 +781,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
 
                     newSize = if (success) tempMotionPhotoFile.length() else tempExportFile.length()
 
-                    processingInfo = processingInfo?.copy(
-                        newUri = writeUri,
-                        newName = newName,
-                        newSize = newSize
-                    )
-
-                    context.contentResolver.openOutputStream(writeUri, "wt")?.use { outputStream ->
+                    requireNotNull(context.contentResolver.openOutputStream(writeUri, "wt")).use { outputStream ->
                         if (success) {
                             tempMotionPhotoFile.inputStream().use { input -> input.copyTo(outputStream) }
                             PLog.d(
@@ -825,12 +802,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 val vivoMetadata = VivoLivePhotoCreator.extractVivoMetadata(photoFile.absolutePath)
                 newSize = tempExportFile.length() + (vivoMetadata?.size?.toLong() ?: 0L)
 
-                processingInfo = processingInfo?.copy(
-                    newUri = writeUri,
-                    newName = newName,
-                    newSize = newSize
-                )
-                context.contentResolver.openOutputStream(writeUri, "wt")?.use { outputStream ->
+                requireNotNull(context.contentResolver.openOutputStream(writeUri, "wt")).use { outputStream ->
                     tempExportFile.inputStream().use { input -> input.copyTo(outputStream) }
                     if (vivoMetadata != null) {
                         outputStream.write(vivoMetadata)
@@ -838,13 +810,9 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 }
             } else {
                 newSize = tempExportFile.length()
-                processingInfo = processingInfo?.copy(
-                    newUri = writeUri,
-                    newName = newName,
-                    newSize = newSize
-                )
+
                 // 3b. Normal Export: Copy Temp File (with EXIF) to MediaStore
-                context.contentResolver.openOutputStream(writeUri, "wt")?.use { outputStream ->
+                requireNotNull(context.contentResolver.openOutputStream(writeUri, "wt")).use { outputStream ->
                     tempExportFile.inputStream().use { input -> input.copyTo(outputStream) }
                 }
             }
@@ -854,28 +822,15 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     exportedUris = current.exportedUris + writeUri.toString()
                 )
             }
-            shouldNotifyGallery = true
             PLog.d(TAG, "Exported URI saved: ${writeUri.lastPathSegment} $newName $newSize for photo $photoId")
-
-            processingInfo = processingInfo?.copy(
-                thumbnail = thumbnail,
-                newUri = writeUri,
-                newName = newName,
-                newSize = newSize
-            )
-        } catch (e: CancellationException) {
-            PLog.d(TAG, "Phantom export cancelled for $name")
-            throw e
-        } catch (e: Exception) {
-            PLog.e(TAG, "Failed to export photo", e)
+            val completed = sourceInfo.copy(newUri = writeUri, newName = newName, newSize = newSize)
+            processingInfo = completed.copy(thumbnail = thumbnail)
+            MyCameraApplication.updateWidgets(context)
+            GalleryManager.notifyPhotoLibraryChanged()
+            completed
         } finally {
             tempExportFile.delete()
         }
-        MyCameraApplication.updateWidgets(context)
-        if (shouldNotifyGallery) {
-            GalleryManager.notifyPhotoLibraryChanged()
-        }
-        delay(200L)
     }
 
     private fun isRawMimeType(mimeType: String?): Boolean {
@@ -906,16 +861,9 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     }
 
     private fun createPhantomExportUri(
-        sourceUri: Uri,
         relativePath: String,
         displayName: String
     ): Uri? {
-        processingInfo
-            ?.takeIf { it.uri == sourceUri }
-            ?.newUri
-            ?.takeIf { it != sourceUri }
-            ?.let { return it }
-
         val contentValues = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
