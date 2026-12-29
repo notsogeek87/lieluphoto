@@ -508,6 +508,17 @@ class PhotoProcessor(
         noiseReduction: Float = 0f,
         chromaNoiseReduction: Float = 0f,
         onRawMetadata: ((RawMetadata) -> Unit)? = null
+    ): Bitmap? = processWithEnhancement(
+        context, photoId, metadata, sharpening, noiseReduction, chromaNoiseReduction, onRawMetadata, null
+    )
+
+    suspend fun processWithEnhancement(
+        context: Context, photoId: String, metadata: MediaMetadata,
+        sharpening: Float = 0f,
+        noiseReduction: Float = 0f,
+        chromaNoiseReduction: Float = 0f,
+        onRawMetadata: ((RawMetadata) -> Unit)? = null,
+        enhance: (suspend (Bitmap) -> Bitmap)?
     ): Bitmap? {
         val dngFile = GalleryManager.getDngFile(context, photoId)
 
@@ -530,22 +541,16 @@ class PhotoProcessor(
         }
 
         if (dngFile.exists()) {
-            return processDng(
-                context,
-                photoId,
-                dngFile.absolutePath,
-                metadata,
-                sharpening,
-                noiseReduction,
-                chromaNoiseReduction,
-                onRawMetadata
+            return processDngWithEnhancement(
+                context, photoId, dngFile.absolutePath, metadata,
+                sharpening, noiseReduction, chromaNoiseReduction, onRawMetadata, enhance
             )
         } else if (GalleryManager.getOriginalImageFile(context, photoId) != null) {
             val bitmap = GalleryManager.loadOriginalBitmap(context, photoId) ?: return null
             return processBitmap(
                 context,
                 photoId,
-                bitmap,
+                enhance?.invoke(bitmap) ?: bitmap,
                 metadata,
                 sharpening,
                 noiseReduction,
@@ -648,6 +653,20 @@ class PhotoProcessor(
         noiseReduction: Float = 0f,
         chromaNoiseReduction: Float = 0f,
         onRawMetadata: ((RawMetadata) -> Unit)? = null
+    ): Bitmap? = processDngWithEnhancement(
+        context, photoId, dngPath, metadata, sharpening, noiseReduction, chromaNoiseReduction, onRawMetadata, null
+    )
+
+    suspend fun processDngWithEnhancement(
+        context: Context,
+        photoId: String?,
+        dngPath: String,
+        metadata: MediaMetadata,
+        sharpening: Float = 0f,
+        noiseReduction: Float = 0f,
+        chromaNoiseReduction: Float = 0f,
+        onRawMetadata: ((RawMetadata) -> Unit)? = null,
+        enhance: (suspend (Bitmap) -> Bitmap)?
     ): Bitmap? = withContext(Dispatchers.IO) {
         var result: Bitmap?
 
@@ -710,7 +729,7 @@ class PhotoProcessor(
         )
 
         result = bitmap?.let {
-            var b = it
+            var b = enhance?.invoke(it) ?: it
 
             metadata.computationalAperture?.let { aperture ->
                 b = depthBokehProcessor.applyHighQualityBokeh(

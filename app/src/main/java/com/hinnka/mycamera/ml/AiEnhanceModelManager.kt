@@ -305,6 +305,19 @@ object AiEnhanceModelManager {
                 .userPreferences.firstOrNull()
         }.getOrNull() ?: return bitmap
         if (!preferences.aiEnhanceEnabled) return bitmap
+        return enhance(appContext, bitmap, iso, denoise, waitForTurn, onReport, null)
+    }
+
+    suspend fun enhancePhantom(
+        context: Context, bitmap: Bitmap, iso: Int?, models: Set<AiModel>
+    ): Bitmap = enhance(context.applicationContext, bitmap, iso, true, true, {}, models)
+
+    private suspend fun enhance(
+        appContext: Context, bitmap: Bitmap, iso: Int?, denoise: Boolean,
+        waitForTurn: Boolean, onReport: (String) -> Unit, models: Set<AiModel>?
+    ): Bitmap {
+        val allowNoise = models?.contains(AiModel.DENOISE) ?: DENOISE_ENABLED
+        val allowFaces = models?.contains(AiModel.FACES) ?: true
         // Scène très lumineuse (ISO ≤ 200) : presque pas de bruit, débruitage inutile.
         // Au-delà, il ne tourne que si le téléphone le fait dans le budget (voir denoise()).
         val denoiseUseful = iso == null || iso > SKIP_DENOISE_MAX_ISO
@@ -312,16 +325,18 @@ object AiEnhanceModelManager {
         // aberrants sur un selfie, build 202, et d'autres trop discrets pour être détectés) et il
         // ramollit le visage (netteté 49 contre 97 sans lui). Le rendu de l'app débruite déjà.
         val denoiseModel = installedModelFileOrNull(appContext, AiModel.DENOISE)
-            ?.takeIf { DENOISE_ENABLED && denoise && denoiseUseful }
-        val facesModel = installedModelFileOrNull(appContext, AiModel.FACES)
+            ?.takeIf { allowNoise && denoise && denoiseUseful }
+        val facesModel = if (allowFaces) installedModelFileOrNull(appContext, AiModel.FACES) else null
+        if (models != null && denoiseModel == null && facesModel == null) return bitmap
         val skippedDenoise = when {
-            !DENOISE_ENABLED -> "bruit desactive"
+            !allowNoise -> "bruit desactive"
             !denoise -> "bruit non (RAW)"
             !denoiseUseful -> "bruit non (ISO $iso)"
             denoiseModel == null -> "bruit non (modèle absent)"
             else -> null
         }
         val skippedFaces = when {
+            !allowFaces -> "visages non"
             facesModel == null -> "visages modèle absent"
             else -> null
         }
@@ -450,6 +465,10 @@ object AiEnhanceModelManager {
                 // (constaté sur zone claire unie, build 191). Un vrai débruitage ne bouge les pixels
                 // que de quelques niveaux ; les blocs aberrants reprennent l'original.
                 val repaired = repairAberrantBlocks(input, enhanced)
+                if (repaired > 0) {
+                    if (enhanced !== input) enhanced.recycle()
+                    return bitmap to "bruit annulé (artefacts)"
+                }
                 PLog.d(TAG, "AI denoise applied: iso=$iso ${bitmap.width}x${bitmap.height} repairedBlocks=$repaired")
                 val note = "bruit ${estimator.backendName}" + if (repaired > 0) " ($repaired blocs corriges)" else ""
                 enhanced to note

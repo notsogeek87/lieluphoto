@@ -1543,4 +1543,7 @@
     <string name="phantom_portrait_off">Portrait non</string>
     <string name="phantom_samsung">Bouton flottant dans Appareil photo Samsung</string>
     <string name="phantom_usage">Autorisez l’accès aux données d’utilisation pour afficher le bouton uniquement dans Appareil photo Samsung. Sans cet accès, le bouton reste masqué.</string>
+    <string name="phantom_ai_both">Bruit + visages</string>
+    <string name="phantom_ai_missing">Installez les modèles sélectionnés dans LieluPhoto, sous Modèles et IA.</string>
+    <string name="phantom_ai_copy">Débruitage expérimental. Risque de damier sur Galaxy Fold. Une copie est enregistrée pour préserver l’original.</string>
 </resources>

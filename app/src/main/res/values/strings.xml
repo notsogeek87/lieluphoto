@@ -1580,4 +1580,7 @@
     <string name="phantom_portrait_off">Portrait off</string>
     <string name="phantom_samsung">Floating button in Samsung Camera</string>
     <string name="phantom_usage">Allow usage access to show the button only in Samsung Camera. Without access the button stays hidden.</string>
+    <string name="phantom_ai_both">Noise + faces</string>
+    <string name="phantom_ai_missing">Install the selected models in LieluPhoto under Models and AI.</string>
+    <string name="phantom_ai_copy">Experimental denoising may cause checkerboard artifacts on Galaxy Fold. A copy is saved to preserve the original.</string>
 </resources>

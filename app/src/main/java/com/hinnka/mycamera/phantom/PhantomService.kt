@@ -13,6 +13,8 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.hardware.display.DisplayManager
 import android.net.Uri
+import com.hinnka.mycamera.ml.AiEnhanceModelManager
+import com.hinnka.mycamera.ml.AiModel
 import android.app.AppOpsManager
 import android.app.KeyguardManager
 import android.app.usage.UsageEvents
@@ -208,6 +210,31 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
 
     private var processingInfo: ProcessingInfo? by mutableStateOf(null)
     private val phantomPrefs = context.getSharedPreferences("phantom_controls", Context.MODE_PRIVATE)
+    private enum class PhantomAi(val models: Set<AiModel>) {
+        FACES(setOf(AiModel.FACES)),
+        NOISE(setOf(AiModel.DENOISE)),
+        BOTH(setOf(AiModel.DENOISE, AiModel.FACES))
+    }
+
+    private var showAiPicker by mutableStateOf(false)
+    private var aiEnabled by mutableStateOf(phantomPrefs.getBoolean("ai_enabled", false))
+    private var aiMode by mutableStateOf(
+        PhantomAi.values().firstOrNull { it.name == phantomPrefs.getString("ai_mode", null) }
+            ?: PhantomAi.FACES
+    )
+
+    private fun setAi(mode: PhantomAi, enabled: Boolean) {
+        if (enabled && !mode.models.all { AiEnhanceModelManager.isInstalled(context, it) }) {
+            showAiPicker = true
+            android.widget.Toast.makeText(context, R.string.phantom_ai_missing, android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        aiMode = mode
+        aiEnabled = enabled
+        phantomPrefs.edit().putString("ai_mode", mode.name).putBoolean("ai_enabled", enabled).apply()
+        showAiPicker = false
+    }
+
     private var showApertures by mutableStateOf(false)
     private var portraitFStop by mutableStateOf(phantomPrefs.getFloat("portrait_f_stop", 0f))
     private val apertures = listOf(1f, 1.2f, 1.4f, 1.8f, 2f, 2.8f, 4f, 5.6f, 8f, 11f, 16f)
@@ -229,6 +256,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
             super.onChange(selfChange, uri)
             uri ?: return
             if (selfChange) return
+            val shotAi = if (aiEnabled) aiMode.models else emptySet<AiModel>()
             val shotAperture = if (portraitEnabled) portraitFStop else null
             val projection = arrayOf(
                 OpenableColumns.DISPLAY_NAME,
@@ -379,6 +407,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                             }
                             exportStarted = true
                             photoProcessTask(
+                                shotAi = shotAi,
                                 shotAperture = shotAperture,
                                 uri = uri,
                                 name = name,
@@ -609,6 +638,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     }
 
     private suspend fun photoProcessTask(
+        shotAi: Set<AiModel>,
         shotAperture: Float?,
         uri: Uri,
         name: String,
@@ -693,18 +723,21 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         val tempExportFile = File(context.cacheDir, "temp_export_${System.nanoTime()}.jpg")
         try {
             // 读取照片
-            val processedBitmap = photoProcessor.process(
+            val processedBitmap = photoProcessor.processWithEnhancement(
                 context, photoId, updatedMetadata,
                 0f, 0f, 0f,
                 onRawMetadata = { raw ->
                     updatedMetadata = updatedMetadata.merge(raw)
+                },
+                enhance = if (shotAi.isEmpty()) null else { source ->
+                    AiEnhanceModelManager.enhancePhantom(context, source, updatedMetadata.iso, shotAi)
                 }
             ) ?: return@withContext
             if (!isActive) return@withContext
 
             val videoFile = GalleryManager.getVideoFile(context, photoId)
             val photoFile = GalleryManager.getPhotoFile(context, photoId)
-            val shouldSaveAsNew = saveAsNew || isRawSource
+            val shouldSaveAsNew = saveAsNew || isRawSource || AiModel.DENOISE in shotAi
 
             val exportedWidth = processedBitmap.width
             val exportedHeight = processedBitmap.height
@@ -1025,8 +1058,8 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     }
                 }.collectAsState(initial = 2.8f)
                 val aperture = portraitFStop.takeIf { it > 0f } ?: fallback
-                LaunchedEffect(expanded, processingInfo, showFilterPicker, showApertures) {
-                    if (expanded && !showFilterPicker && !showApertures) {
+                LaunchedEffect(expanded, processingInfo, showFilterPicker, showApertures, showAiPicker) {
+                    if (expanded && !showFilterPicker && !showApertures && !showAiPicker) {
                         delay(2000L)
                         expanded = false
                     }
@@ -1076,7 +1109,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                             },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (!showFilterPicker && !showApertures) {
+                        if (!showFilterPicker && !showApertures && !showAiPicker) {
                             val thumbnail = processingInfo?.thumbnail?.takeIf { !it.isRecycled }
                             if (thumbnail != null) {
                                 Image(
@@ -1104,7 +1137,36 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         }
 
                         if (expanded) {
-                            if (showApertures) {
+                            if (showAiPicker) {
+                                Column(Modifier.width(256.dp).padding(horizontal = 12.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(stringResource(R.string.ai_enhance_section),
+                                            color = Color.White, modifier = Modifier.weight(1f))
+                                        IconButton(onClick = { showAiPicker = false }) {
+                                            Icon(Icons.Default.Close, stringResource(R.string.close), tint = Color.White)
+                                        }
+                                    }
+                                    PhantomAi.values().forEach { mode ->
+                                        val label = when (mode) {
+                                            PhantomAi.FACES -> R.string.ai_enhance_model_faces_name
+                                            PhantomAi.NOISE -> R.string.ai_enhance_model_denoise_name
+                                            PhantomAi.BOTH -> R.string.phantom_ai_both
+                                        }
+                                        val active = aiEnabled && mode == aiMode
+                                        Text(
+                                            stringResource(label),
+                                            color = if (active) Color.Green else Color.White,
+                                            modifier = Modifier.fillMaxWidth()
+                                                .semantics { selected = active }
+                                                .clickable { setAi(mode, true) }
+                                                .padding(vertical = 14.dp)
+                                        )
+                                    }
+                                    Text(stringResource(R.string.phantom_ai_copy),
+                                        color = Color.LightGray, fontSize = 12.sp,
+                                        modifier = Modifier.padding(bottom = 8.dp))
+                                }
+                            } else if (showApertures) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(stringResource(R.string.virtual_aperture), color = Color.White)
                                     apertures.chunked(4).forEach { group ->
@@ -1218,6 +1280,19 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Box(
+                                    modifier = Modifier.size(48.dp)
+                                        .semantics { selected = aiEnabled }
+                                        .combinedClickable(
+                                            onLongClickLabel = stringResource(R.string.ai_enhance_section),
+                                            onLongClick = { showAiPicker = true },
+                                            onClick = { setAi(aiMode, !aiEnabled) }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(stringResource(R.string.ai_enhance_chip),
+                                        color = if (aiEnabled) Color.Green else Color.White)
+                                }
                                 val apertureTitle = stringResource(R.string.virtual_aperture)
                                 Column(
                                     modifier = Modifier.width(88.dp)
@@ -1501,6 +1576,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
             }
             isWindowShown = false
             expanded = false
+            showAiPicker = false
             showApertures = false
             showFilterPicker = false
             showRecipeEditor = false
