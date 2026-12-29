@@ -2,6 +2,14 @@ package com.hinnka.mycamera
 
 import android.annotation.SuppressLint
 import android.app.Application
+import android.content.ComponentName
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import com.hinnka.mycamera.phantom.PhantomBootReceiver
+import com.hinnka.mycamera.phantom.PhantomMonitorService
 import android.content.Context
 import android.content.Intent
 import com.hinnka.mycamera.data.ContentRepository
@@ -46,6 +54,16 @@ class MyCameraApplication : Application() {
         AppUpdateManager.checkOnLaunch(this)
 
         val userPreferencesRepository = contentRepository.userPreferencesRepository
+        val monitorSamsung = DeviceUtil.canShowPhantom &&
+            Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+        var phantomActive = false
+        if (monitorSamsung) {
+            ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+                override fun onStart(owner: LifecycleOwner) {
+                    if (phantomActive) PhantomMonitorService.sync(this@MyCameraApplication, true)
+                }
+            })
+        }
         applicationScope.launch {
             StartupTrace.measure("Application.first userPreferences load") {
                 userPreferencesRepository.userPreferences.first()
@@ -53,6 +71,16 @@ class MyCameraApplication : Application() {
             userPreferencesRepository.userPreferences.map { it.phantomMode }.distinctUntilChanged()
                 .collect { phantomMode ->
                     StartupTrace.mark("Application.phantomMode collected", "phantomMode=$phantomMode")
+                    if (monitorSamsung) {
+                        phantomActive = phantomMode
+                        val receiver = ComponentName(this@MyCameraApplication, PhantomBootReceiver::class.java)
+                        val state = if (phantomMode) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                            else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+                        if (packageManager.getComponentEnabledSetting(receiver) != state) {
+                            packageManager.setComponentEnabledSetting(receiver, state, PackageManager.DONT_KILL_APP)
+                        }
+                        PhantomMonitorService.sync(this@MyCameraApplication, phantomMode)
+                    }
                     if (phantomMode) {
                         phantomService.start()
                     } else {
