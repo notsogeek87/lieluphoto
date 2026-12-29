@@ -19,7 +19,9 @@ import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.os.PowerManager
 import android.os.Build
-import androidx.compose.material3.IconToggleButton
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -206,6 +208,12 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
 
     private var processingInfo: ProcessingInfo? by mutableStateOf(null)
     private val phantomPrefs = context.getSharedPreferences("phantom_controls", Context.MODE_PRIVATE)
+    private var showApertures by mutableStateOf(false)
+    private var portraitFStop by mutableStateOf(phantomPrefs.getFloat("portrait_f_stop", 0f))
+    private val apertures = listOf(1f, 1.2f, 1.4f, 1.8f, 2f, 2.8f, 4f, 5.6f, 8f, 11f, 16f)
+
+    private fun apertureLabel(value: Float) = "f/" + value.toString().removeSuffix(".0")
+
     private var portraitEnabled by mutableStateOf(phantomPrefs.getBoolean("portrait", false))
     private val samsung = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
     private var cameraVisible = false
@@ -221,7 +229,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
             super.onChange(selfChange, uri)
             uri ?: return
             if (selfChange) return
-            val usePortrait = portraitEnabled
+            val shotAperture = if (portraitEnabled) portraitFStop else null
             val projection = arrayOf(
                 OpenableColumns.DISPLAY_NAME,
                 MediaStore.MediaColumns.DATA,
@@ -371,7 +379,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                             }
                             exportStarted = true
                             photoProcessTask(
-                                usePortrait = usePortrait,
+                                shotAperture = shotAperture,
                                 uri = uri,
                                 name = name,
                                 size = size,
@@ -601,7 +609,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     }
 
     private suspend fun photoProcessTask(
-        usePortrait: Boolean,
+        shotAperture: Float?,
         uri: Uri,
         name: String,
         size: Long,
@@ -620,9 +628,9 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
             ?: availableLutList.firstOrNull { it.isDefault }?.id
         val saveAsNew = preferences?.phantomSaveAsNew ?: false
         val phantomFrameId = preferences?.phantomFrameId
-        val computationalAperture = if (usePortrait) {
-            preferences?.defaultVirtualAperture?.takeIf { it > 0f } ?: 2.8f
-        } else null
+        val computationalAperture = shotAperture?.let { value ->
+            value.takeIf { it > 0f } ?: preferences?.defaultVirtualAperture?.takeIf { it > 0f } ?: 2.8f
+        }
         val existingPhotoId = if (processingInfo?.uri == uri) processingInfo?.photoId else null
         val isRawSource = isRawMedia(name, mimeType)
         val photoId =
@@ -980,6 +988,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         }
     }
 
+    @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
     private fun initComposeView() {
         composeView = ComposeView(overlayContext).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -1010,8 +1019,14 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 var recipePreviewParams by remember(currentLutId) {
                     mutableStateOf<ColorRecipeParams?>(null)
                 }
-                LaunchedEffect(expanded, processingInfo, showFilterPicker) {
-                    if (expanded && !showFilterPicker) {
+                val fallback by remember {
+                    userPreferencesRepository.userPreferences.map {
+                        it.defaultVirtualAperture.takeIf { f -> f > 0f } ?: 2.8f
+                    }
+                }.collectAsState(initial = 2.8f)
+                val aperture = portraitFStop.takeIf { it > 0f } ?: fallback
+                LaunchedEffect(expanded, processingInfo, showFilterPicker, showApertures) {
+                    if (expanded && !showFilterPicker && !showApertures) {
                         delay(2000L)
                         expanded = false
                     }
@@ -1061,7 +1076,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                             },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (!showFilterPicker) {
+                        if (!showFilterPicker && !showApertures) {
                             val thumbnail = processingInfo?.thumbnail?.takeIf { !it.isRecycled }
                             if (thumbnail != null) {
                                 Image(
@@ -1089,7 +1104,42 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         }
 
                         if (expanded) {
-                            if (showFilterPicker) {
+                            if (showApertures) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(stringResource(R.string.virtual_aperture), color = Color.White)
+                                    apertures.chunked(4).forEach { group ->
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            group.forEach { value ->
+                                                val active = aperture == value
+                                                Box(
+                                                    modifier = Modifier.size(60.dp, 48.dp)
+                                                        .semantics { selected = active }
+                                                        .clickable {
+                                                            portraitFStop = value
+                                                            portraitEnabled = true
+                                                            phantomPrefs.edit()
+                                                                .putFloat("portrait_f_stop", value)
+                                                                .putBoolean("portrait", true).apply()
+                                                            showApertures = false
+                                                        },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(apertureLabel(value),
+                                                        color = if (active) Color.Green else Color.White,
+                                                        fontSize = 14.sp)
+                                                }
+                                            }
+                                            if (group.size < 4) {
+                                                IconButton(onClick = { showApertures = false },
+                                                    modifier = Modifier.width(60.dp)) {
+                                                    Icon(Icons.Default.Close, stringResource(R.string.close),
+                                                        tint = Color.White)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (showFilterPicker) {
                             val sortedLutsFlow = remember {
                                 ContentRepository.getInstance(context).availableLuts.combine(
                                     userPreferencesRepository.userPreferences.map {
@@ -1168,22 +1218,27 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                IconToggleButton(
-                                    checked = portraitEnabled,
-                                    onCheckedChange = { enabled ->
-                                        portraitEnabled = enabled
-                                        phantomPrefs.edit().putBoolean("portrait", enabled).apply()
-                                    },
+                                val apertureTitle = stringResource(R.string.virtual_aperture)
+                                Column(
                                     modifier = Modifier.width(88.dp)
+                                        .semantics { selected = portraitEnabled }
+                                        .combinedClickable(
+                                            onLongClickLabel = apertureTitle,
+                                            onLongClick = { showApertures = true },
+                                            onClick = {
+                                                portraitEnabled = !portraitEnabled
+                                                phantomPrefs.edit().putBoolean("portrait", portraitEnabled).apply()
+                                            }
+                                        ).padding(vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(
-                                        text = stringResource(
-                                            if (portraitEnabled) R.string.phantom_portrait_on
-                                            else R.string.phantom_portrait_off
-                                        ),
+                                        stringResource(if (portraitEnabled) R.string.phantom_portrait_on
+                                            else R.string.phantom_portrait_off),
                                         color = if (portraitEnabled) Color.Green else Color.White,
                                         fontSize = 12.sp
                                     )
+                                    Text(apertureLabel(aperture), color = Color.White, fontSize = 12.sp)
                                 }
 
                                 Box(
@@ -1446,6 +1501,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
             }
             isWindowShown = false
             expanded = false
+            showApertures = false
             showFilterPicker = false
             showRecipeEditor = false
             floatingWindowYBeforeEditor = null
