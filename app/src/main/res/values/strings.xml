@@ -1576,4 +1576,8 @@
     <string name="fotufilm_value_minutes">%1$s min</string>
     <string name="fotufilm_value_years">%1$s yr</string>
     <!-- /Fotufilm controls -->
+    <string name="phantom_portrait_on">Portrait ✓</string>
+    <string name="phantom_portrait_off">Portrait off</string>
+    <string name="phantom_samsung">Floating button in Samsung Camera</string>
+    <string name="phantom_usage">Allow usage access to show the button only in Samsung Camera. Without access the button stays hidden.</string>
 </resources>

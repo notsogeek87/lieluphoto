@@ -1539,4 +1539,8 @@
     <string name="fotufilm_value_minutes">%1$s min</string>
     <string name="fotufilm_value_years">%1$s ans</string>
     <!-- /Fotufilm controls -->
+    <string name="phantom_portrait_on">Portrait ✓</string>
+    <string name="phantom_portrait_off">Portrait non</string>
+    <string name="phantom_samsung">Bouton flottant dans Appareil photo Samsung</string>
+    <string name="phantom_usage">Autorisez l’accès aux données d’utilisation pour afficher le bouton uniquement dans Appareil photo Samsung. Sans cet accès, le bouton reste masqué.</string>
 </resources>

@@ -2610,6 +2610,22 @@ fun SettingsScreen(
                                 modifier = Modifier.padding(vertical = 8.dp)
                             )
 
+                            if (android.os.Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
+                                NavigationSettingItem(
+                                    title = stringResource(R.string.phantom_samsung),
+                                    description = stringResource(R.string.phantom_usage),
+                                    onClick = {
+                                        val intent = android.content.Intent(
+                                            android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS
+                                        )
+                                        if (intent.resolveActivity(context.packageManager) != null) {
+                                            context.startActivity(intent)
+                                        }
+                                    }
+                                )
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+                            }
+
                             NavigationSettingItem(
                                 title = stringResource(R.string.settings_phantom_pip_crop),
                                 description = stringResource(R.string.settings_phantom_pip_crop_description),

@@ -13,7 +13,13 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.hardware.display.DisplayManager
 import android.net.Uri
+import android.app.AppOpsManager
+import android.app.KeyguardManager
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.os.PowerManager
 import android.os.Build
+import androidx.compose.material3.IconToggleButton
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -199,6 +205,12 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     private val activePhotoProcessJobs = mutableMapOf<String, Job>()
 
     private var processingInfo: ProcessingInfo? by mutableStateOf(null)
+    private val phantomPrefs = context.getSharedPreferences("phantom_controls", Context.MODE_PRIVATE)
+    private var portraitEnabled by mutableStateOf(phantomPrefs.getBoolean("portrait", false))
+    private val samsung = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+    private var cameraVisible = false
+    private var visibilityJob: Job? = null
+
     private var expanded by mutableStateOf(false)
     private var showFilterPicker by mutableStateOf(false)
     private var showRecipeEditor by mutableStateOf(false)
@@ -209,6 +221,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
             super.onChange(selfChange, uri)
             uri ?: return
             if (selfChange) return
+            val usePortrait = portraitEnabled
             val projection = arrayOf(
                 OpenableColumns.DISPLAY_NAME,
                 MediaStore.MediaColumns.DATA,
@@ -358,6 +371,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                             }
                             exportStarted = true
                             photoProcessTask(
+                                usePortrait = usePortrait,
                                 uri = uri,
                                 name = name,
                                 size = size,
@@ -478,6 +492,21 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         windowManager = overlayContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         initWindowParams()
         initComposeView()
+        visibilityJob?.cancel()
+        cameraVisible = false
+        if (samsung) {
+            visibilityJob = lifecycleScope.launch {
+                val tracker = SamsungCameraTracker(context)
+                while (isActive) {
+                    val visible = withContext(Dispatchers.IO) { tracker.isVisible() }
+                    if (visible != cameraVisible) {
+                        cameraVisible = visible
+                        syncWindowAndObserver()
+                    }
+                    delay(if (tracker.canPoll) 500L else 3000L)
+                }
+            }
+        }
         ProcessLifecycleOwner.get().lifecycle.addObserver(appLifecycleObserver)
         pipStateJob?.cancel()
         pipStateJob = lifecycleScope.launch {
@@ -568,6 +597,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     }
 
     private suspend fun photoProcessTask(
+        usePortrait: Boolean,
         uri: Uri,
         name: String,
         size: Long,
@@ -586,7 +616,9 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
             ?: availableLutList.firstOrNull { it.isDefault }?.id
         val saveAsNew = preferences?.phantomSaveAsNew ?: false
         val phantomFrameId = preferences?.phantomFrameId
-        val computationalAperture = preferences?.defaultVirtualAperture?.let { if (it > 0f) it else null }
+        val computationalAperture = if (usePortrait) {
+            preferences?.defaultVirtualAperture?.takeIf { it > 0f } ?: 2.8f
+        } else null
         val existingPhotoId = if (processingInfo?.uri == uri) processingInfo?.photoId else null
         val isRawSource = isRawMedia(name, mimeType)
         val photoId =
@@ -1132,6 +1164,24 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                IconToggleButton(
+                                    checked = portraitEnabled,
+                                    onCheckedChange = { enabled ->
+                                        portraitEnabled = enabled
+                                        phantomPrefs.edit().putBoolean("portrait", enabled).apply()
+                                    },
+                                    modifier = Modifier.width(88.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (portraitEnabled) R.string.phantom_portrait_on
+                                            else R.string.phantom_portrait_off
+                                        ),
+                                        color = if (portraitEnabled) Color.Green else Color.White,
+                                        fontSize = 12.sp
+                                    )
+                                }
+
                                 Box(
                                     modifier = Modifier.width(48.dp),
                                     contentAlignment = Alignment.Center
@@ -1351,12 +1401,17 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     }
 
     private fun showFloatingWindow() {
+        if (samsung && !cameraVisible) {
+            removeFloatingWindow()
+            return
+        }
         if (!Settings.canDrawOverlays(context)) return
         if (isWindowShown) return
 
         lifecycleScope.launch {
             val hidden = userPreferencesRepository.userPreferences.map { it.phantomButtonHidden }
                 .firstOrNull() ?: false
+            if (!shouldTreatAppAsStopped() || (samsung && !cameraVisible)) return@launch
             updateWindowParams(hidden)
 
             // 关键：将状态标记与实际 addView 放在同一个调度周期或确保同步
@@ -1407,6 +1462,8 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     }
 
     fun stop() {
+        visibilityJob?.cancel()
+        visibilityJob = null
         if (registry.currentState == Lifecycle.State.DESTROYED) return
         registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
@@ -1432,5 +1489,52 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         } else {
             context
         }
+    }
+}
+
+/** Keep only the foreground flag. Never retain a history of other apps. */
+private class SamsungCameraTracker(private val context: Context) {
+    private var cursor = 0L
+    private var visible = false
+    var canPoll = false
+        private set
+
+    fun isVisible(): Boolean {
+        return try {
+            val ops = context.getSystemService(AppOpsManager::class.java) ?: return reset()
+            canPoll = context.getSystemService(PowerManager::class.java)?.isInteractive == true &&
+                context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false &&
+                ops.unsafeCheckOpNoThrow(
+                    AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), context.packageName
+                ) == AppOpsManager.MODE_ALLOWED
+            if (!canPoll) return reset()
+
+            val now = System.currentTimeMillis()
+            if (cursor > now) reset()
+            // Replay a short overlap for events delivered late by One UI.
+            val start = if (cursor == 0L) now - 300_000L else cursor - 2_000L
+            val events = context.getSystemService(UsageStatsManager::class.java)
+                ?.queryEvents(start, now) ?: return reset()
+            val event = UsageEvents.Event()
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                val camera = event.packageName == "com.sec.android.app.camera"
+                when (event.eventType) {
+                    UsageEvents.Event.ACTIVITY_RESUMED -> visible = camera
+                    UsageEvents.Event.ACTIVITY_PAUSED -> if (camera) visible = false
+                    UsageEvents.Event.SCREEN_NON_INTERACTIVE -> visible = false
+                }
+            }
+            cursor = now
+            visible
+        } catch (_: SecurityException) {
+            reset()
+        }
+    }
+
+    private fun reset(): Boolean {
+        cursor = 0L
+        visible = false
+        return false
     }
 }
