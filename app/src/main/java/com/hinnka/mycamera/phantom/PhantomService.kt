@@ -499,11 +499,15 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 val tracker = SamsungCameraTracker(context)
                 while (isActive) {
                     val visible = withContext(Dispatchers.IO) { tracker.isVisible() }
-                    if (visible != cameraVisible) {
+                    // Retry a rejected or detached overlay even without a new activity event.
+                    val missing = visible && shouldTreatAppAsStopped() &&
+                        composeView?.isAttachedToWindow == false
+                    if (missing) isWindowShown = false
+                    if (visible != cameraVisible || missing) {
                         cameraVisible = visible
                         syncWindowAndObserver()
                     }
-                    delay(if (tracker.canPoll) 500L else 3000L)
+                    delay(if (tracker.canPoll) 400L else 1000L)
                 }
             }
         }
@@ -1495,7 +1499,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
 /** Keep only the foreground flag. Never retain a history of other apps. */
 private class SamsungCameraTracker(private val context: Context) {
     private var cursor = 0L
-    private var visible = false
+    private val state = SamsungCameraState()
     var canPoll = false
         private set
 
@@ -1512,21 +1516,23 @@ private class SamsungCameraTracker(private val context: Context) {
             val now = System.currentTimeMillis()
             if (cursor > now) reset()
             // Replay a short overlap for events delivered late by One UI.
-            val start = if (cursor == 0L) now - 300_000L else cursor - 2_000L
+            val start = if (cursor == 0L) now - 300_000L else cursor - 30_000L
             val events = context.getSystemService(UsageStatsManager::class.java)
                 ?.queryEvents(start, now) ?: return reset()
             val event = UsageEvents.Event()
             while (events.hasNextEvent()) {
                 events.getNextEvent(event)
-                val camera = event.packageName == "com.sec.android.app.camera"
                 when (event.eventType) {
-                    UsageEvents.Event.ACTIVITY_RESUMED -> visible = camera
-                    UsageEvents.Event.ACTIVITY_PAUSED -> if (camera) visible = false
-                    UsageEvents.Event.SCREEN_NON_INTERACTIVE -> visible = false
+                    UsageEvents.Event.ACTIVITY_RESUMED ->
+                        state.resumed(event.packageName, event.className)
+                    // A pause alone can be caused by a permission dialog or One UI.
+                    UsageEvents.Event.ACTIVITY_STOPPED ->
+                        state.stopped(event.packageName, event.className)
+                    UsageEvents.Event.SCREEN_NON_INTERACTIVE -> state.clear()
                 }
             }
             cursor = now
-            visible
+            state.isVisible()
         } catch (_: SecurityException) {
             reset()
         }
@@ -1534,7 +1540,7 @@ private class SamsungCameraTracker(private val context: Context) {
 
     private fun reset(): Boolean {
         cursor = 0L
-        visible = false
+        state.clear()
         return false
     }
 }
