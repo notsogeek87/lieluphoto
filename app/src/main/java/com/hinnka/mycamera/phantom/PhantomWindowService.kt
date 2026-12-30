@@ -1,0 +1,25 @@
+package com.hinnka.mycamera.phantom
+
+import android.accessibilityservice.AccessibilityService
+import android.view.accessibility.AccessibilityEvent
+
+/** Optional window notifications only. No node access, gestures or screen capture. */
+class PhantomWindowService : AccessibilityService() {
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (!signal.active || event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString()
+        signal.window(pkg, event.isFullScreen, pkg == packageName &&
+            event.className?.toString() != "com.hinnka.mycamera.MainActivity", System.currentTimeMillis())
+    }
+
+    override fun onInterrupt() = Unit
+
+    override fun onDestroy() {
+        signal.disconnected()
+        super.onDestroy()
+    }
+
+    companion object {
+        internal val signal = CameraWindowSignal()
+    }
+}

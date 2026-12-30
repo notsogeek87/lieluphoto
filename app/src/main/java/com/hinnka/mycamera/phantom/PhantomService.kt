@@ -122,6 +122,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
@@ -542,10 +544,14 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         visibilityJob?.cancel()
         cameraVisible = false
         if (samsung) {
+            val signal = PhantomWindowService.signal
+            signal.active = true
             visibilityJob = lifecycleScope.launch {
                 val tracker = SamsungCameraTracker(context)
                 while (isActive) {
-                    val visible = withContext(Dispatchers.IO) { tracker.isVisible() }
+                    val before = signal.visible.value
+                    val usage = withContext(Dispatchers.IO) { tracker.isVisible() }
+                    val visible = tracker.unlocked && signal.resolve(usage, tracker.lastTransition)
                     // Retry a rejected or detached overlay even without a new activity event.
                     val missing = visible && shouldTreatAppAsStopped() &&
                         composeView?.isAttachedToWindow == false
@@ -554,7 +560,10 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         cameraVisible = visible
                         syncWindowAndObserver()
                     }
-                    delay(if (tracker.canPoll) 400L else 1000L)
+                    // Wake immediately on a window change, even without usage access.
+                    withTimeoutOrNull(if (before != null && tracker.unlocked) 1200L else 400L) {
+                        signal.visible.first { it != before }
+                    }
                 }
             }
         }
@@ -1580,6 +1589,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     }
 
     fun stop() {
+        if (samsung) PhantomWindowService.signal.active = false
         visibilityJob?.cancel()
         visibilityJob = null
         if (registry.currentState == Lifecycle.State.DESTROYED) return
@@ -1614,18 +1624,20 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
 private class SamsungCameraTracker(private val context: Context) {
     private var cursor = 0L
     private val state = SamsungCameraState()
-    var canPoll = false
+    var lastTransition = 0L
+        private set
+    var unlocked = false
         private set
 
     fun isVisible(): Boolean {
         return try {
+            unlocked = context.getSystemService(PowerManager::class.java)?.isInteractive == true &&
+                context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
+            if (!unlocked) return reset()
             val ops = context.getSystemService(AppOpsManager::class.java) ?: return reset()
-            canPoll = context.getSystemService(PowerManager::class.java)?.isInteractive == true &&
-                context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false &&
-                ops.unsafeCheckOpNoThrow(
+            if (ops.unsafeCheckOpNoThrow(
                     AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), context.packageName
-                ) == AppOpsManager.MODE_ALLOWED
-            if (!canPoll) return reset()
+                ) != AppOpsManager.MODE_ALLOWED) return reset()
 
             val now = System.currentTimeMillis()
             if (cursor > now) reset()
@@ -1636,7 +1648,13 @@ private class SamsungCameraTracker(private val context: Context) {
             val event = UsageEvents.Event()
             while (events.hasNextEvent()) {
                 events.getNextEvent(event)
+                val wasVisible = state.isVisible()
                 when (event.eventType) {
+                    UsageEvents.Event.USER_INTERACTION -> {
+                        if (event.packageName == "com.sec.android.app.camera" && !wasVisible) {
+                            state.resumed(event.packageName, null)
+                        }
+                    }
                     UsageEvents.Event.ACTIVITY_RESUMED ->
                         state.resumed(event.packageName, event.className)
                     // A pause alone can be caused by a permission dialog or One UI.
@@ -1644,6 +1662,10 @@ private class SamsungCameraTracker(private val context: Context) {
                         state.stopped(event.packageName, event.className)
                     UsageEvents.Event.SCREEN_NON_INTERACTIVE -> state.clear()
                 }
+                if (state.isVisible() != wasVisible ||
+                    (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED &&
+                        event.packageName != "com.android.systemui")
+                ) lastTransition = maxOf(lastTransition, event.timeStamp)
             }
             cursor = now
             state.isVisible()
@@ -1654,6 +1676,7 @@ private class SamsungCameraTracker(private val context: Context) {
 
     private fun reset(): Boolean {
         cursor = 0L
+        lastTransition = 0L
         state.clear()
         return false
     }

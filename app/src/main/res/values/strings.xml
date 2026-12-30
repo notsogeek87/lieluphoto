@@ -1579,7 +1579,9 @@
     <string name="phantom_portrait_on">Portrait ✓</string>
     <string name="phantom_portrait_off">Portrait off</string>
     <string name="phantom_samsung">Floating button in Samsung Camera</string>
-    <string name="phantom_usage">Allow usage access to show the button only in Samsung Camera. Without access the button stays hidden.</string>
+    <string name="phantom_window_title">Phantom – Samsung window detection</string>
+    <string name="phantom_window_description">Optional. In Accessibility, open Installed apps and enable Phantom – Samsung window detection. While Phantom is active, this service checks which app changes windows to show the button in Samsung Camera. It does not read screen content or keep a history.</string>
+    <string name="phantom_usage">Fallback detection through usage access. Optional when direct detection is enabled.</string>
     <string name="phantom_ai_both">Noise + faces</string>
     <string name="phantom_ai_missing">Install the selected models in LieluPhoto under Models and AI.</string>
     <string name="phantom_ai_copy">Experimental denoising may cause checkerboard artifacts on Galaxy Fold. A copy is saved to preserve the original.</string>

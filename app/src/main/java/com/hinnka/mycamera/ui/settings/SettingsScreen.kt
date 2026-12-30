@@ -2612,6 +2612,16 @@ fun SettingsScreen(
 
                             if (android.os.Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
                                 NavigationSettingItem(
+                                    title = stringResource(R.string.phantom_window_title),
+                                    description = stringResource(R.string.phantom_window_description),
+                                    onClick = {
+                                        context.startActivity(android.content.Intent(
+                                            android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
+                                        ))
+                                    }
+                                )
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+                                NavigationSettingItem(
                                     title = stringResource(R.string.phantom_samsung),
                                     description = stringResource(R.string.phantom_usage),
                                     onClick = {
