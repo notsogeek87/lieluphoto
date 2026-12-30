@@ -150,6 +150,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         const val MIN_FINAL_RAW_SIZE = 8 * 1024 * 1024L
         const val RAW_JPEG_PAIR_WAIT_MS = 1200L
         const val RAW_JPEG_PAIR_WINDOW_MS = 3000L
+        const val SAMSUNG_PAIR_WINDOW_MS = 15000L
         const val PHANTOM_EXPORT_PREFIX = "PhotonCamera_"
         val RAW_FILE_EXTENSIONS = setOf(
             ".dng",
@@ -184,6 +185,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         val sourceHeight: Int = 0,
         val newUri: Uri? = null,
         val newName: String = "",
+        val sourceVersion: SamsungFrame? = null,
         val newSize: Long = 0L
     )
 
@@ -208,8 +210,8 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     private val userPreferencesRepository = UserPreferencesRepository(context)
 
     private val processPhotoTaskMap = mutableMapOf<String, Job>()
-    private val pendingJpegProcessPathsByPairKey = mutableMapOf<String, String>()
-    private val recentRawPairDetections = mutableMapOf<String, Long>()
+    private val pendingSecondaryPaths = mutableMapOf<String, String>()
+    private val recentPreferredDetections = mutableMapOf<String, Long>()
     private val activePhotoProcessJobs = mutableMapOf<String, Job>()
 
     private data class SourceKey(val uri: Uri, val folder: String, val name: String)
@@ -307,7 +309,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
 
                     if (isPending != 0) return
                     if (isTrashed != 0) return
-                    if (size <= 0 || (shotAperture == null && size <= MIN_IMPORT_SIZE)) return
+                    if (size <= 0 || (!samsung && shotAperture == null && size <= MIN_IMPORT_SIZE)) return
                     if (dateTaken < System.currentTimeMillis() - 300 * 1000L) return
                     if (!relativePath.contains(
                             "DCIM/Camera",
@@ -323,20 +325,28 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     val rawJpegPairKey = buildRawJpegPairKey(relativePath, name)
                     val isRawCandidate = isRawMedia(name, mimeType)
                     val isJpegCandidate = isJpegMedia(name, mimeType)
+                    val rendered = isJpegCandidate || name.endsWith(".heic", true) ||
+                        name.endsWith(".heif", true) || mimeType.equals("image/heic", true) ||
+                        mimeType.equals("image/heif", true)
+                    val source = if (samsung && rendered) {
+                        SamsungSource(context.contentResolver, uri, path, name)
+                    } else null
+                    val preferred = if (samsung) rendered else isRawCandidate
+                    val secondary = if (samsung) isRawCandidate else isJpegCandidate
                     val detectedAtMs = SystemClock.elapsedRealtime()
-                    pruneRecentRawPairDetections(detectedAtMs)
+                    pruneRecentPreferredDetections(detectedAtMs)
                     if (isRawCandidate && size < MIN_FINAL_RAW_SIZE) {
                         PLog.d(TAG, "Ignore provisional RAW $path because size $size < $MIN_FINAL_RAW_SIZE")
                         return
                     }
-                    if (isRawCandidate && rawJpegPairKey != null) {
-                        recentRawPairDetections[rawJpegPairKey] = detectedAtMs
-                        cancelPendingJpegForRawPair(rawJpegPairKey, path)
-                    } else if (isJpegCandidate &&
+                    if (preferred && rawJpegPairKey != null) {
+                        recentPreferredDetections[rawJpegPairKey] = detectedAtMs
+                        cancelPendingSecondary(rawJpegPairKey, path)
+                    } else if (secondary &&
                         rawJpegPairKey != null &&
-                        hasRecentRawPairDetection(rawJpegPairKey, detectedAtMs)
+                        hasRecentPreferredDetection(rawJpegPairKey, detectedAtMs)
                     ) {
-                        PLog.d(TAG, "Ignore JPG $path because RAW pair was detected recently")
+                        PLog.d(TAG, "Ignore secondary image $path because preferred image was detected recently")
                         return
                     }
                     PLog.d(
@@ -353,8 +363,8 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         activeJob.cancel()
                     }
                     processPhotoTaskMap[path]?.cancel()
-                    if (isJpegCandidate && rawJpegPairKey != null) {
-                        pendingJpegProcessPathsByPairKey[rawJpegPairKey] = path
+                    if (secondary && rawJpegPairKey != null) {
+                        pendingSecondaryPaths[rawJpegPairKey] = path
                     }
                     val task = lifecycleScope.launch(start = CoroutineStart.LAZY) {
                         var exportStarted = false
@@ -365,66 +375,87 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                                 rawJpegPairKey = rawJpegPairKey,
                                 size = size
                             )
-                            delay(processDelayMs)
+                            if (source == null) delay(if (samsung && isRawCandidate) 4000L else processDelayMs)
                             if (!isActive) return@launch
-                            if (isJpegCandidate &&
+                            if (secondary &&
                                 rawJpegPairKey != null &&
-                                hasRecentRawPairDetection(rawJpegPairKey, SystemClock.elapsedRealtime())
+                                hasRecentPreferredDetection(rawJpegPairKey, SystemClock.elapsedRealtime())
                             ) {
-                                PLog.d(TAG, "Ignore JPG $path because RAW pair won the priority window")
+                                PLog.d(TAG, "Ignore secondary image $path because preferred image won the priority window")
                                 return@launch
                             }
 
-                            val resolution = withContext(Dispatchers.IO) {
-                                resolveImageResolution(uri, width, height)
-                            }
-                            if (!isActive) return@launch
-                            if (!PhantomPortrait.eligible(
-                                    size, resolution?.shortSide, shotAperture != null,
-                                    MIN_IMPORT_SIZE, MIN_PHANTOM_SHORT_SIDE
-                                )
-                            ) {
-                                PLog.d(TAG, "Skip small image: size=$size side=${resolution?.shortSide}")
-                                return@launch
-                            }
+                            var retryId: String? = null
+                            repeat(3) {
+                                val frame = if (source != null) {
+                                    withContext(Dispatchers.IO) { source.awaitReady() } ?: run {
+                                        PLog.w(TAG, "Samsung image still pending or unstable: $name")
+                                        return@launch
+                                    }
+                                } else null
+                                val sourceBytes = frame?.bytes ?: size
+                                try {
+                                    val resolution = withContext(Dispatchers.IO) {
+                                        resolveImageResolution(uri, frame?.width ?: width, frame?.height ?: height)
+                                    }
+                                    if (!isActive) return@launch
+                                    if (!PhantomPortrait.eligible(
+                                            sourceBytes, resolution?.shortSide, shotAperture != null,
+                                            if (frame != null && resolution != null) 0L else MIN_IMPORT_SIZE,
+                                            MIN_PHANTOM_SHORT_SIDE
+                                        )
+                                    ) {
+                                        PLog.d(TAG, "Skip small image: size=$sourceBytes side=${resolution?.shortSide}")
+                                        return@launch
+                                    }
 
-                            exports.runExport(SourceKey(uri, relativePath, name)) { info ->
-                                if (info != null
-                                    && info.relativePath == relativePath
-                                    && info.name == name
-                                    && info.size >= size
-                                    && info.hasSameSourceResolution(resolution)
-                                ) {
-                                    PLog.d(TAG, "Ignore change for $path as it matches current state (size $size)")
-                                    return@runExport null
-                                }
-                                if (info != null
-                                    && info.relativePath == relativePath
-                                    && info.newName == name
-                                    && info.newSize >= size
-                                    && info.hasSameSourceResolution(resolution)
-                                ) {
-                                    PLog.d(TAG, "Ignore change for $path as it matches current state (size $size)")
-                                    return@runExport null
-                                }
+                                    exports.runExport(SourceKey(uri, relativePath, name)) { info ->
+                                        if (info != null
+                                            && info.relativePath == relativePath
+                                            && info.name == name
+                                            && (if (frame != null) info.sourceVersion == frame else info.size >= sourceBytes)
+                                            && info.hasSameSourceResolution(resolution)
+                                        ) {
+                                            PLog.d(TAG, "Ignore change for $path as it matches current state (sourceBytes $sourceBytes)")
+                                            return@runExport null
+                                        }
+                                        if (info != null
+                                            && info.relativePath == relativePath
+                                            && info.newName == name
+                                            && (if (frame != null) info.newSize == sourceBytes else info.newSize >= sourceBytes)
+                                            && info.hasSameSourceResolution(resolution)
+                                        ) {
+                                            PLog.d(TAG, "Ignore change for $path as it matches current state (sourceBytes $sourceBytes)")
+                                            return@runExport null
+                                        }
 
-                                coroutineContext[Job]?.let { currentJob ->
-                                    activePhotoProcessJobs[path] = currentJob
+                                        coroutineContext[Job]?.let { currentJob ->
+                                            activePhotoProcessJobs[path] = currentJob
+                                        }
+                                        exportStarted = true
+                                        photoProcessTask(
+                                            previous = info,
+                                            source = source,
+                                            frame = frame,
+                                            retryId = retryId,
+                                            shotAi = shotAi,
+                                            shotAperture = shotAperture,
+                                            uri = uri,
+                                            name = name,
+                                            size = sourceBytes,
+                                            relativePath = relativePath,
+                                            mimeType = mimeType,
+                                            sourceWidth = resolution?.width ?: width,
+                                            sourceHeight = resolution?.height ?: height
+                                        )
+                                    }
+                                    return@launch
+                                } catch (changed: SourceRewritten) {
+                                    retryId = changed.importedId ?: retryId
+                                    PLog.d(TAG, "Samsung rewrote $name; waiting for the new version")
                                 }
-                                exportStarted = true
-                                photoProcessTask(
-                                    previous = info,
-                                    shotAi = shotAi,
-                                    shotAperture = shotAperture,
-                                    uri = uri,
-                                    name = name,
-                                    size = size,
-                                    relativePath = relativePath,
-                                    mimeType = mimeType,
-                                    sourceWidth = resolution?.width ?: width,
-                                    sourceHeight = resolution?.height ?: height
-                                )
                             }
+                            PLog.w(TAG, "Skipping unstable Samsung image: $name")
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -436,8 +467,8 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                                 }
                             }
                             if (processPhotoTaskMap[path] === coroutineContext[Job]) {
-                                if (isJpegCandidate && rawJpegPairKey != null) {
-                                    pendingJpegProcessPathsByPairKey.remove(rawJpegPairKey, path)
+                                if (secondary && rawJpegPairKey != null) {
+                                    pendingSecondaryPaths.remove(rawJpegPairKey, path)
                                 }
                                 processPhotoTaskMap.remove(path)
                             }
@@ -477,21 +508,21 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         }
     }
 
-    private fun cancelPendingJpegForRawPair(pairKey: String, rawPath: String) {
-        val jpegPath = pendingJpegProcessPathsByPairKey.remove(pairKey) ?: return
-        if (jpegPath == rawPath) return
-        processPhotoTaskMap[jpegPath]?.cancel()
-        PLog.d(TAG, "Cancel pending JPG $jpegPath because RAW pair was detected")
+    private fun cancelPendingSecondary(pairKey: String, preferredPath: String) {
+        val secondaryPath = pendingSecondaryPaths.remove(pairKey) ?: return
+        if (secondaryPath == preferredPath) return
+        processPhotoTaskMap[secondaryPath]?.cancel()
+        PLog.d(TAG, "Cancel secondary image $secondaryPath because preferred image was detected")
     }
 
-    private fun hasRecentRawPairDetection(pairKey: String, nowMs: Long): Boolean {
-        val rawDetectedAtMs = recentRawPairDetections[pairKey] ?: return false
-        return nowMs - rawDetectedAtMs <= RAW_JPEG_PAIR_WINDOW_MS
+    private fun hasRecentPreferredDetection(pairKey: String, nowMs: Long): Boolean {
+        val preferredAtMs = recentPreferredDetections[pairKey] ?: return false
+        return nowMs - preferredAtMs <= (if (samsung) SAMSUNG_PAIR_WINDOW_MS else RAW_JPEG_PAIR_WINDOW_MS)
     }
 
-    private fun pruneRecentRawPairDetections(nowMs: Long) {
-        recentRawPairDetections.entries.removeAll { (_, detectedAtMs) ->
-            nowMs - detectedAtMs > RAW_JPEG_PAIR_WINDOW_MS
+    private fun pruneRecentPreferredDetections(nowMs: Long) {
+        recentPreferredDetections.entries.removeAll { (_, detectedAtMs) ->
+            nowMs - detectedAtMs > (if (samsung) SAMSUNG_PAIR_WINDOW_MS else RAW_JPEG_PAIR_WINDOW_MS)
         }
     }
 
@@ -658,6 +689,9 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
 
     private suspend fun photoProcessTask(
         previous: ProcessingInfo?,
+        source: SamsungSource?,
+        frame: SamsungFrame?,
+        retryId: String?,
         shotAi: Set<AiModel>,
         shotAperture: Float?,
         uri: Uri,
@@ -680,7 +714,8 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         val computationalAperture = shotAperture?.let { value ->
             value.takeIf { it > 0f } ?: preferences?.defaultVirtualAperture?.takeIf { it > 0f } ?: 2.8f
         }
-        val existingPhotoId = previous?.photoId
+        if (source != null && source.snapshot() != frame) throw SourceRewritten()
+        val existingPhotoId = retryId ?: previous?.photoId
         val isRawSource = isRawMedia(name, mimeType)
         val photoId =
             GalleryManager.importPhoto(
@@ -692,6 +727,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
             ) ?: run {
                 return@withContext null
             }
+        if (source != null && source.snapshot() != frame) throw SourceRewritten(photoId)
         val creativeColorRecipeParams = lutId?.let {
             ContentRepository.getInstance(context).lutManager.loadColorRecipeParams(it)
         } ?: ColorRecipeParams.DEFAULT
@@ -716,7 +752,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         if (!isActive) return@withContext null
 
         val sourceInfo = ProcessingInfo(
-            uri = uri, photoId = photoId, name = name, size = size,
+            uri = uri, photoId = photoId, name = name, size = size, sourceVersion = frame,
             sourceWidth = sourceWidth, sourceHeight = sourceHeight, relativePath = relativePath
         )
 
@@ -794,6 +830,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 newName = buildPhantomExportName(name, lutName)
             }
 
+            if (source != null && source.snapshot() != frame) throw SourceRewritten(photoId)
             val writeUri = if (shouldSaveAsNew) {
                 previous?.newUri?.takeIf { it != uri }
                     ?: createPhantomExportUri(relativePath, newName) ?: return@withContext null
