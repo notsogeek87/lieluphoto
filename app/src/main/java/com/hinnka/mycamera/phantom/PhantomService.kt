@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.database.ContentObserver
 import android.graphics.Bitmap
+import com.hinnka.mycamera.ml.DepthModelManager
+import com.hinnka.mycamera.processor.BokehStyle
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -303,7 +305,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
 
                     if (isPending != 0) return
                     if (isTrashed != 0) return
-                    if (size <= MIN_IMPORT_SIZE) return
+                    if (size <= 0 || (shotAperture == null && size <= MIN_IMPORT_SIZE)) return
                     if (dateTaken < System.currentTimeMillis() - 300 * 1000L) return
                     if (!relativePath.contains(
                             "DCIM/Camera",
@@ -375,11 +377,12 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                                 resolveImageResolution(uri, width, height)
                             }
                             if (!isActive) return@launch
-                            if (resolution != null && resolution.shortSide <= MIN_PHANTOM_SHORT_SIDE) {
-                                PLog.d(
-                                    TAG,
-                                    "Ignore change for $path because short side ${resolution.shortSide}px <= ${MIN_PHANTOM_SHORT_SIDE}px (${resolution.width}x${resolution.height})"
+                            if (!PhantomPortrait.eligible(
+                                    size, resolution?.shortSide, shotAperture != null,
+                                    MIN_IMPORT_SIZE, MIN_PHANTOM_SHORT_SIDE
                                 )
+                            ) {
+                                PLog.d(TAG, "Skip small image: size=$size side=${resolution?.shortSide}")
                                 return@launch
                             }
 
@@ -693,6 +696,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         var updatedMetadata = GalleryManager.updateMetadata(context, photoId) { current ->
             current.copy(
                 lutId = lutId,
+                computationalAperture = computationalAperture,
                 frameId = phantomFrameId,
                 colorRecipeParams = metadataCreativeColorRecipeParams,
                 baselineTarget = null,
@@ -710,21 +714,51 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         val tempExportFile = File(context.cacheDir, "temp_export_${System.nanoTime()}.jpg")
         try {
             // 读取照片
+            var portraitFailed = false
+            // Render once before the LUT, keeping the aperture on the saved metadata.
+            val renderMetadata = updatedMetadata.copy(computationalAperture = null)
             val processedBitmap = photoProcessor.processWithEnhancement(
-                context, photoId, updatedMetadata,
+                context, photoId, renderMetadata,
                 0f, 0f, 0f,
                 onRawMetadata = { raw ->
                     updatedMetadata = updatedMetadata.merge(raw)
                 },
-                enhance = if (shotAi.isEmpty()) null else { source ->
-                    AiEnhanceModelManager.enhancePhantom(context, source, updatedMetadata.iso, shotAi)
+                enhance = { source ->
+                    val input = if (shotAi.isEmpty() || updatedMetadata.hasAiDenoisedBase) source else
+                        AiEnhanceModelManager.enhancePhantom(context, source, updatedMetadata.iso, shotAi)
+                    if (computationalAperture == null) input else {
+                        val renderer = ContentRepository.getInstance(context).depthBokehProcessor
+                        val installed = DepthModelManager.isInstalled(context)
+                        val portrait = if (!installed) null else PhantomPortrait.render(input) {
+                            renderer.applyHighQualityBokeh(
+                                context, photoId, input, updatedMetadata.focusPointX,
+                                updatedMetadata.focusPointY, computationalAperture,
+                                BokehStyle.fromPersistedName(updatedMetadata.computationalBokehStyle)
+                            )
+                        }
+                        if (portrait != null) {
+                            GalleryManager.saveBokehPhoto(context, photoId, portrait)
+                            portrait
+                        } else {
+                            portraitFailed = true
+                            PLog.w(TAG, "Phantom portrait unavailable for $photoId, model=$installed")
+                            withContext(Dispatchers.Main) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    if (installed) R.string.phantom_bokeh_failed else R.string.phantom_depth_missing,
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            }
+                            input
+                        }
+                    }
                 }
             ) ?: return@withContext null
             if (!isActive) return@withContext null
 
             val videoFile = GalleryManager.getVideoFile(context, photoId)
             val photoFile = GalleryManager.getPhotoFile(context, photoId)
-            val shouldSaveAsNew = saveAsNew || isRawSource || AiModel.DENOISE in shotAi
+            val shouldSaveAsNew = portraitFailed || saveAsNew || isRawSource || AiModel.DENOISE in shotAi
 
             val exportedWidth = processedBitmap.width
             val exportedHeight = processedBitmap.height

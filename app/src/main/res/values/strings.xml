@@ -1583,4 +1583,6 @@
     <string name="phantom_ai_both">Noise + faces</string>
     <string name="phantom_ai_missing">Install the selected models in LieluPhoto under Models and AI.</string>
     <string name="phantom_ai_copy">Experimental denoising may cause checkerboard artifacts on Galaxy Fold. A copy is saved to preserve the original.</string>
+    <string name="phantom_bokeh_failed">Phantom could not apply blur after two attempts. Original preserved.</string>
+    <string name="phantom_depth_missing">Install the depth model in LieluPhoto for Phantom portraits. Original preserved.</string>
 </resources>

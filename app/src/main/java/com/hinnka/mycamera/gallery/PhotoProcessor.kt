@@ -529,7 +529,7 @@ class PhotoProcessor(
                 return processBitmap(
                     context,
                     photoId,
-                    bitmap,
+                    enhance?.invoke(bitmap) ?: bitmap,
                     metadata,
                     sharpening,
                     noiseReduction,
