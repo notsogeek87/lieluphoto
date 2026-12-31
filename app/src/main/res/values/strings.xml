@@ -1590,5 +1590,5 @@
     <string name="phantom_prepare">Preparing</string>
     <string name="phantom_render">Rendering</string>
     <string name="phantom_writing">Saving</string>
-    <string name="phantom_pending_count">Queued · %1$d</string>
+    <string name="phantom_remaining_count">Remaining · %1$d</string>
 </resources>

@@ -1553,5 +1553,5 @@
     <string name="phantom_prepare">Préparation</string>
     <string name="phantom_render">Rendu</string>
     <string name="phantom_writing">Enregistrement</string>
-    <string name="phantom_pending_count">En attente · %1$d</string>
+    <string name="phantom_remaining_count">À terminer · %1$d</string>
 </resources>

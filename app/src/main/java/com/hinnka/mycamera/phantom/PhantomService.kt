@@ -1217,12 +1217,11 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (!showFilterPicker && !showApertures && !showAiPicker) {
-                            if (processPhotoTaskMap.isNotEmpty()) {
-                                val active = currentPath != null
-                                val waiting = processPhotoTaskMap.size - if (active) 1 else 0
+                            val remaining = processPhotoTaskMap.size
+                            if (remaining > 0) {
                                 Column(modifier = Modifier.padding(horizontal = 8.dp)) {
-                                    if (active) Text(stringResource(stage), color = Color.White, fontSize = 12.sp)
-                                    Text(stringResource(R.string.phantom_pending_count, waiting),
+                                    if (currentPath != null) Text(stringResource(stage), color = Color.White, fontSize = 12.sp)
+                                    Text(stringResource(R.string.phantom_remaining_count, remaining),
                                         color = Color.White, fontSize = 12.sp)
                                 }
                             }
