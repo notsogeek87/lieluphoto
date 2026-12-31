@@ -259,10 +259,17 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     private var showRecipeEditor by mutableStateOf(false)
     private var floatingWindowYBeforeEditor: Int? = null
 
+    private var catchUp: PhantomCatchUp? = null
+    private var catchUpJob: Job? = null
+
     private val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean, uri: Uri?) {
             super.onChange(selfChange, uri)
-            uri ?: return
+            // Collection notifications are covered by the scan. Never write to a collection URI.
+            if (uri == null || uri.lastPathSegment?.toLongOrNull() == null) {
+                catchUp?.requestScan()
+                return
+            }
             if (selfChange) return
             val shotAi = if (aiEnabled) aiMode.models else emptySet<AiModel>()
             val shotAperture = if (portraitEnabled) portraitFStop else null
@@ -316,12 +323,16 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                             ignoreCase = true
                         ) && !relativePath.contains("DCIM/100IMAGE", ignoreCase = true)
                     ) return
-                    if (name.startsWith("PhotonCamera")) return
+                    if (name.startsWith("PhotonCamera")) {
+                        catchUp?.scheduled(uri, dateTaken)
+                        return
+                    }
 
                     val path = data.ifEmpty {
                         val dir = File(Environment.getExternalStorageDirectory(), relativePath)
                         File(dir, name).absolutePath
                     }
+                    catchUp?.scheduled(uri, dateTaken)
                     val rawJpegPairKey = buildRawJpegPairKey(relativePath, name)
                     val isRawCandidate = isRawMedia(name, mimeType)
                     val isJpegCandidate = isJpegMedia(name, mimeType)
@@ -362,6 +373,8 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         PLog.d(TAG, "Cancel active RAW phantom export for $path because a newer RAW update arrived")
                         activeJob.cancel()
                     }
+                    // Repeated notifications must not reset stabilization or queue position.
+                    if (source != null && processPhotoTaskMap[path]?.isActive == true) return
                     processPhotoTaskMap[path]?.cancel()
                     if (secondary && rawJpegPairKey != null) {
                         pendingSecondaryPaths[rawJpegPairKey] = path
@@ -386,11 +399,12 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                             }
 
                             var retryId: String? = null
-                            repeat(3) {
+                            repeat(8) { attempt ->
+                                if (attempt > 0) delay(minOf(30_000L, 1000L shl attempt))
                                 val frame = if (source != null) {
                                     withContext(Dispatchers.IO) { source.awaitReady() } ?: run {
                                         PLog.w(TAG, "Samsung image still pending or unstable: $name")
-                                        return@launch
+                                        return@repeat
                                     }
                                 } else null
                                 val sourceBytes = frame?.bytes ?: size
@@ -453,9 +467,12 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                                 } catch (changed: SourceRewritten) {
                                     retryId = changed.importedId ?: retryId
                                     PLog.d(TAG, "Samsung rewrote $name; waiting for the new version")
+                                } catch (failure: PreparationFailed) {
+                                    retryId = failure.photoId ?: retryId
+                                    PLog.w(TAG, "Phantom preparation failed for $name: ${failure.message}")
                                 }
                             }
-                            PLog.w(TAG, "Skipping unstable Samsung image: $name")
+                            PLog.w(TAG, "Phantom retries exhausted: $name")
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -677,15 +694,34 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 contentObserver
             )
             isObserverRegistered = true
+            val session = PhantomCatchUp(context.contentResolver)
+            catchUp = session
+            catchUpJob = lifecycleScope.launch {
+                while (isActive) {
+                    session.awaitScan()
+                    try {
+                        session.scan { contentObserver.onChange(false, it) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        PLog.w(TAG, "Phantom catch-up failed: ${e.message}")
+                    }
+                }
+            }
         }
     }
 
     private fun unregisterObserver() {
         if (isObserverRegistered) {
             context.contentResolver.unregisterContentObserver(contentObserver)
+            catchUpJob?.cancel()
+            catchUpJob = null
+            catchUp = null
             isObserverRegistered = false
         }
     }
+
+    private class PreparationFailed(val photoId: String?, stage: String) : Exception(stage)
 
     private suspend fun photoProcessTask(
         previous: ProcessingInfo?,
@@ -724,9 +760,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 lutId,
                 computationalAperture,
                 existingPhotoId
-            ) ?: run {
-                return@withContext null
-            }
+            ) ?: throw PreparationFailed(existingPhotoId, "import")
         if (source != null && source.snapshot() != frame) throw SourceRewritten(photoId)
         val creativeColorRecipeParams = lutId?.let {
             ContentRepository.getInstance(context).lutManager.loadColorRecipeParams(it)
@@ -748,7 +782,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 baselineLutId = null,
                 baselineColorRecipeParams = null,
             )
-        } ?: return@withContext null
+        } ?: throw PreparationFailed(photoId, "metadata")
         if (!isActive) return@withContext null
 
         val sourceInfo = ProcessingInfo(
@@ -798,7 +832,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         }
                     }
                 }
-            ) ?: return@withContext null
+            ) ?: throw PreparationFailed(photoId, "render")
             if (!isActive) return@withContext null
 
             val videoFile = GalleryManager.getVideoFile(context, photoId)
@@ -833,7 +867,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
             if (source != null && source.snapshot() != frame) throw SourceRewritten(photoId)
             val writeUri = if (shouldSaveAsNew) {
                 previous?.newUri?.takeIf { it != uri }
-                    ?: createPhantomExportUri(relativePath, newName) ?: return@withContext null
+                    ?: createPhantomExportUri(relativePath, newName) ?: throw PreparationFailed(photoId, "destination")
             } else {
                 uri
             }
