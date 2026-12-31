@@ -1550,4 +1550,8 @@
     <string name="phantom_ai_copy">Débruitage expérimental. Risque de damier sur Galaxy Fold. Une copie est enregistrée pour préserver l’original.</string>
     <string name="phantom_bokeh_failed">Phantom : flou indisponible après deux essais. Original conservé.</string>
     <string name="phantom_depth_missing">Phantom : installez le modèle de profondeur dans LieluPhoto. Original conservé.</string>
+    <string name="phantom_prepare">Préparation</string>
+    <string name="phantom_render">Rendu</string>
+    <string name="phantom_writing">Enregistrement</string>
+    <string name="phantom_pending_count">En attente · %1$d</string>
 </resources>

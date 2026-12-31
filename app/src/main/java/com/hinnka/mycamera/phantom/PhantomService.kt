@@ -209,7 +209,52 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
 
     private val userPreferencesRepository = UserPreferencesRepository(context)
 
-    private val processPhotoTaskMap = mutableMapOf<String, Job>()
+    private val processPhotoTaskMap = androidx.compose.runtime.mutableStateMapOf<String, Job>()
+    private val journal = PhantomJournal(context)
+    private var currentPath by mutableStateOf<String?>(null)
+    private var stage by mutableStateOf(R.string.phantom_prepare)
+    private val pendingUris = mutableMapOf<String, Uri>()
+
+    private fun resumePending() {
+        for (uri in journal.entries().sortedBy { journal.read(it)?.optLong("taken") }) {
+            val record = journal.read(uri) ?: continue
+            if (!record.has("destination")) {
+                contentObserver.onChange(false, uri)
+                continue
+            }
+            val path = record.getString("path")
+            if (path in processPhotoTaskMap) continue
+            val task = lifecycleScope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val destination = Uri.parse(record.getString("destination"))
+                    exports.runExport(SourceKey(uri, File(path).parent.orEmpty(), File(path).name)) {
+                        currentPath = path
+                        stage = R.string.phantom_writing
+                        try {
+                            withContext(Dispatchers.IO) {
+                                journal.flush(uri, destination)
+                                GalleryManager.updateMetadata(context, record.getString("photoId")) { old ->
+                                    old.copy(exportedUris = old.exportedUris + destination.toString())
+                                }
+                                GalleryManager.notifyPhotoLibraryChanged()
+                            }
+                        } finally {
+                            currentPath = null
+                        }
+                        null
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    PLog.e(TAG, "Phantom recovery failed for $path", e)
+                } finally {
+                    processPhotoTaskMap.remove(path)
+                }
+            }
+            processPhotoTaskMap[path] = task
+            task.start()
+        }
+    }
     private val pendingSecondaryPaths = mutableMapOf<String, String>()
     private val recentPreferredDetections = mutableMapOf<String, Long>()
     private val activePhotoProcessJobs = mutableMapOf<String, Job>()
@@ -271,8 +316,15 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 return
             }
             if (selfChange) return
-            val shotAi = if (aiEnabled) aiMode.models else emptySet<AiModel>()
-            val shotAperture = if (portraitEnabled) portraitFStop else null
+            val saved = journal.read(uri)
+            if (saved?.has("destination") == true) return
+            val shotAi = saved?.let { record ->
+                val names = record.getString("models").split(",")
+                AiModel.values().filter { it.name in names }.toSet()
+            } ?: if (aiEnabled) aiMode.models else emptySet<AiModel>()
+            val shotAperture = if (saved != null) {
+                saved.optDouble("aperture").takeIf { it.isFinite() }?.toFloat()
+            } else if (portraitEnabled) portraitFStop else null
             val projection = arrayOf(
                 OpenableColumns.DISPLAY_NAME,
                 MediaStore.MediaColumns.DATA,
@@ -317,7 +369,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     if (isPending != 0) return
                     if (isTrashed != 0) return
                     if (size <= 0 || (!samsung && shotAperture == null && size <= MIN_IMPORT_SIZE)) return
-                    if (dateTaken < System.currentTimeMillis() - 300 * 1000L) return
+                    if (saved == null && dateTaken < System.currentTimeMillis() - 300 * 1000L) return
                     if (!relativePath.contains(
                             "DCIM/Camera",
                             ignoreCase = true
@@ -333,6 +385,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         File(dir, name).absolutePath
                     }
                     catchUp?.scheduled(uri, dateTaken)
+                    if (saved != null && (saved.getString("path") != path || saved.getLong("taken") != dateTaken)) return
                     val rawJpegPairKey = buildRawJpegPairKey(relativePath, name)
                     val isRawCandidate = isRawMedia(name, mimeType)
                     val isJpegCandidate = isJpegMedia(name, mimeType)
@@ -357,6 +410,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         rawJpegPairKey != null &&
                         hasRecentPreferredDetection(rawJpegPairKey, detectedAtMs)
                     ) {
+                        journal.forget(uri)
                         PLog.d(TAG, "Ignore secondary image $path because preferred image was detected recently")
                         return
                     }
@@ -374,13 +428,14 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         activeJob.cancel()
                     }
                     // Repeated notifications must not reset stabilization or queue position.
-                    if (source != null && processPhotoTaskMap[path]?.isActive == true) return
+                    if ((source != null || journal.read(uri)?.has("destination") == true) && processPhotoTaskMap[path]?.isActive == true) return
                     processPhotoTaskMap[path]?.cancel()
                     if (secondary && rawJpegPairKey != null) {
                         pendingSecondaryPaths[rawJpegPairKey] = path
                     }
+                    if (saved == null) journal.enqueue(uri, path, dateTaken, shotAi, shotAperture)
+                    pendingUris[path] = uri
                     val task = lifecycleScope.launch(start = CoroutineStart.LAZY) {
-                        var exportStarted = false
                         try {
                             val processDelayMs = resolvePhantomProcessDelayMs(
                                 isRawCandidate = isRawCandidate,
@@ -394,6 +449,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                                 rawJpegPairKey != null &&
                                 hasRecentPreferredDetection(rawJpegPairKey, SystemClock.elapsedRealtime())
                             ) {
+                                journal.forget(uri)
                                 PLog.d(TAG, "Ignore secondary image $path because preferred image won the priority window")
                                 return@launch
                             }
@@ -419,6 +475,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                                             MIN_PHANTOM_SHORT_SIDE
                                         )
                                     ) {
+                                        journal.forget(uri)
                                         PLog.d(TAG, "Skip small image: size=$sourceBytes side=${resolution?.shortSide}")
                                         return@launch
                                     }
@@ -446,23 +503,30 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                                         coroutineContext[Job]?.let { currentJob ->
                                             activePhotoProcessJobs[path] = currentJob
                                         }
-                                        exportStarted = true
-                                        photoProcessTask(
-                                            previous = info,
-                                            source = source,
-                                            frame = frame,
-                                            retryId = retryId,
-                                            shotAi = shotAi,
-                                            shotAperture = shotAperture,
-                                            uri = uri,
-                                            name = name,
-                                            size = sourceBytes,
-                                            relativePath = relativePath,
-                                            mimeType = mimeType,
-                                            sourceWidth = resolution?.width ?: width,
-                                            sourceHeight = resolution?.height ?: height
-                                        )
+                                        currentPath = path
+                                        stage = R.string.phantom_prepare
+                                        try {
+                                            photoProcessTask(
+                                                previous = info,
+                                                source = source,
+                                                frame = frame,
+                                                retryId = retryId,
+                                                shotAi = shotAi,
+                                                shotAperture = shotAperture,
+                                                uri = uri,
+                                                name = name,
+                                                size = sourceBytes,
+                                                relativePath = relativePath,
+                                                mimeType = mimeType,
+                                                sourceWidth = resolution?.width ?: width,
+                                                sourceHeight = resolution?.height ?: height
+                                            )
+                                        } finally {
+                                            currentPath = null
+                                            activePhotoProcessJobs.remove(path)
+                                        }
                                     }
+                                    journal.forget(uri)
                                     return@launch
                                 } catch (changed: SourceRewritten) {
                                     retryId = changed.importedId ?: retryId
@@ -478,15 +542,11 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         } catch (e: Exception) {
                             PLog.e(TAG, "Phantom processing failed for $path", e)
                         } finally {
-                            if (exportStarted) {
-                                if (activePhotoProcessJobs[path] === coroutineContext[Job]) {
-                                    activePhotoProcessJobs.remove(path)
-                                }
-                            }
                             if (processPhotoTaskMap[path] === coroutineContext[Job]) {
                                 if (secondary && rawJpegPairKey != null) {
                                     pendingSecondaryPaths.remove(rawJpegPairKey, path)
                                 }
+                                pendingUris.remove(path)
                                 processPhotoTaskMap.remove(path)
                             }
                         }
@@ -528,6 +588,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     private fun cancelPendingSecondary(pairKey: String, preferredPath: String) {
         val secondaryPath = pendingSecondaryPaths.remove(pairKey) ?: return
         if (secondaryPath == preferredPath) return
+        pendingUris[secondaryPath]?.let { journal.forget(it) }
         processPhotoTaskMap[secondaryPath]?.cancel()
         PLog.d(TAG, "Cancel secondary image $secondaryPath because preferred image was detected")
     }
@@ -589,6 +650,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         windowManager = overlayContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         initWindowParams()
         initComposeView()
+        resumePending()
         visibilityJob?.cancel()
         cameraVisible = false
         if (samsung) {
@@ -796,6 +858,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
             var portraitFailed = false
             // Render once before the LUT, keeping the aperture on the saved metadata.
             val renderMetadata = updatedMetadata.copy(computationalAperture = null)
+            stage = R.string.phantom_render
             val processedBitmap = photoProcessor.processWithEnhancement(
                 context, photoId, renderMetadata,
                 0f, 0f, 0f,
@@ -803,9 +866,11 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     updatedMetadata = updatedMetadata.merge(raw)
                 },
                 enhance = { source ->
+                    if (shotAi.isNotEmpty()) stage = R.string.ai_enhance_section
                     val input = if (shotAi.isEmpty() || updatedMetadata.hasAiDenoisedBase) source else
                         AiEnhanceModelManager.enhancePhantom(context, source, updatedMetadata.iso, shotAi)
                     if (computationalAperture == null) input else {
+                        stage = R.string.virtual_aperture
                         val renderer = ContentRepository.getInstance(context).depthBokehProcessor
                         val installed = DepthModelManager.isInstalled(context)
                         val portrait = if (!installed) null else PhantomPortrait.render(input) {
@@ -865,6 +930,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
             }
 
             if (source != null && source.snapshot() != frame) throw SourceRewritten(photoId)
+            stage = R.string.phantom_writing
             val writeUri = if (shouldSaveAsNew) {
                 previous?.newUri?.takeIf { it != uri }
                     ?: createPhantomExportUri(relativePath, newName) ?: throw PreparationFailed(photoId, "destination")
@@ -895,19 +961,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
 
                     newSize = if (success) tempMotionPhotoFile.length() else tempExportFile.length()
 
-                    requireNotNull(context.contentResolver.openOutputStream(writeUri, "wt")).use { outputStream ->
-                        if (success) {
-                            tempMotionPhotoFile.inputStream().use { input -> input.copyTo(outputStream) }
-                            PLog.d(
-                                TAG,
-                                "Exported Live Photo successfully: ${tempMotionPhotoFile.length()} bytes"
-                            )
-                        } else {
-                            // Fallback to normal JPEG (with EXIF)
-                            PLog.w(TAG, "Motion Photo synthesis failed, falling back to JPEG")
-                            tempExportFile.inputStream().use { input -> input.copyTo(outputStream) }
-                        }
-                    }
+                    journal.publish(uri, writeUri, photoId, if (success) tempMotionPhotoFile else tempExportFile)
                 } finally {
                     tempMotionPhotoFile.delete()
                 }
@@ -916,19 +970,10 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 val vivoMetadata = VivoLivePhotoCreator.extractVivoMetadata(photoFile.absolutePath)
                 newSize = tempExportFile.length() + (vivoMetadata?.size?.toLong() ?: 0L)
 
-                requireNotNull(context.contentResolver.openOutputStream(writeUri, "wt")).use { outputStream ->
-                    tempExportFile.inputStream().use { input -> input.copyTo(outputStream) }
-                    if (vivoMetadata != null) {
-                        outputStream.write(vivoMetadata)
-                    }
-                }
+                journal.publish(uri, writeUri, photoId, tempExportFile, vivoMetadata)
             } else {
                 newSize = tempExportFile.length()
-
-                // 3b. Normal Export: Copy Temp File (with EXIF) to MediaStore
-                requireNotNull(context.contentResolver.openOutputStream(writeUri, "wt")).use { outputStream ->
-                    tempExportFile.inputStream().use { input -> input.copyTo(outputStream) }
-                }
+                journal.publish(uri, writeUri, photoId, tempExportFile)
             }
 
             GalleryManager.updateMetadata(context, photoId) { current ->
@@ -1172,6 +1217,15 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (!showFilterPicker && !showApertures && !showAiPicker) {
+                            if (processPhotoTaskMap.isNotEmpty()) {
+                                val active = currentPath != null
+                                val waiting = processPhotoTaskMap.size - if (active) 1 else 0
+                                Column(modifier = Modifier.padding(horizontal = 8.dp)) {
+                                    if (active) Text(stringResource(stage), color = Color.White, fontSize = 12.sp)
+                                    Text(stringResource(R.string.phantom_pending_count, waiting),
+                                        color = Color.White, fontSize = 12.sp)
+                                }
+                            }
                             val thumbnail = processingInfo?.thumbnail?.takeIf { !it.isRecycled }
                             if (thumbnail != null) {
                                 Image(

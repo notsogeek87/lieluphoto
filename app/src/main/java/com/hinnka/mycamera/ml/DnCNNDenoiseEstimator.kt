@@ -1,6 +1,7 @@
 package com.hinnka.mycamera.ml
 
 import android.content.Context
+import kotlinx.coroutines.ensureActive
 import android.graphics.Bitmap
 import android.os.SystemClock
 import com.hinnka.mycamera.utils.LargeDirectBuffer
@@ -32,6 +33,7 @@ class DnCNNDenoiseEstimator(
     private val tileOverlap: Int = 4,
     // Essayer le délégué GPU même si la liste de compatibilité de TFLite ne liste pas l'appareil.
     private val forceGpuAttempt: Boolean = false,
+    private val externalFingerprint: String? = null,
 ) {
     /** Moteur réellement utilisé (GPU, NNAPI, CPU) et raison d'un échec GPU, pour le diagnostic. */
     val backendName: String get() = activeBackend
@@ -71,7 +73,8 @@ class DnCNNDenoiseEstimator(
                 tag = TAG,
                 cacheName = if (externalModel != null) "ai_enhance" else "dncnn_denoise",
                 modelAssetName = externalModel?.name ?: modelAssetName,
-                modelSizeBytes = modelFile.capacity()
+                modelSizeBytes = modelFile.capacity(),
+                modelFingerprint = externalFingerprint
             )
 
             if (backend == Backend.AUTO || backend == Backend.GPU) {
@@ -416,6 +419,7 @@ class DnCNNDenoiseEstimator(
                     val outBuffer = TensorBuffer.createFixedSize(outputTensor.shape(), outputDataType)
                     try {
                         while (true) {
+                            coroutineContext.ensureActive()
                             val patchIndex = nextPatch.getAndIncrement()
                             if (patchIndex >= patchTasks.size) break
 
@@ -468,6 +472,7 @@ class DnCNNDenoiseEstimator(
 
             try {
                 for (task in patchTasks) {
+                    coroutineContext.ensureActive()
                     var stageStartMs = SystemClock.elapsedRealtime()
                     preprocessNative(inputBitmap, task.startX, task.startY, inputWidth, inputHeight, buffer, isRgb, inputChannelsFirst)
                     preprocessMs += SystemClock.elapsedRealtime() - stageStartMs

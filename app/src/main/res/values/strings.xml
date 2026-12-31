@@ -1587,4 +1587,8 @@
     <string name="phantom_ai_copy">Experimental denoising may cause checkerboard artifacts on Galaxy Fold. A copy is saved to preserve the original.</string>
     <string name="phantom_bokeh_failed">Phantom could not apply blur after two attempts. Original preserved.</string>
     <string name="phantom_depth_missing">Install the depth model in LieluPhoto for Phantom portraits. Original preserved.</string>
+    <string name="phantom_prepare">Preparing</string>
+    <string name="phantom_render">Rendering</string>
+    <string name="phantom_writing">Saving</string>
+    <string name="phantom_pending_count">Queued · %1$d</string>
 </resources>

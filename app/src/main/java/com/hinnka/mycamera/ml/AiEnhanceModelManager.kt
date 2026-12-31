@@ -133,6 +133,7 @@ object AiEnhanceModelManager {
             tileOverlap = TILE_OVERLAP,
             // NAFNet est conçu pour tourner entièrement sur GPU ; le CPU (XNNPACK) refuse ce graphe fp16.
             forceGpuAttempt = true,
+            externalFingerprint = AiModel.DENOISE.sha256,
         ).also {
             cachedDenoiser = it
             cachedDenoiserPath = modelFile.absolutePath
