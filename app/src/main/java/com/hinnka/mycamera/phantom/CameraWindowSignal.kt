@@ -9,8 +9,10 @@ internal class CameraWindowSignal {
 
     fun resolve(usage: Boolean, usageAt: Long): Boolean {
         val window = visible.value ?: return usage
-        // Ignore delayed activity transitions from the same launch.
-        return if (usageAt > window.at + 800L) usage else window.camera
+        // A confirmed exit wins even on a quick back gesture. Only a later
+        // camera resume can override an accessibility exit.
+        if (usageAt > window.at) return usage
+        return window.camera
     }
     var active = false
         set(value) {
@@ -18,17 +20,55 @@ internal class CameraWindowSignal {
             if (!value) visible.value = null
         }
 
-    fun window(pkg: String?, fullScreen: Boolean, ownOverlay: Boolean, now: Long) {
+    fun window(pkg: String?, fullScreen: Boolean, ownOverlay: Boolean, now: Long, className: String? = null) {
         if (!active || pkg.isNullOrBlank() || ownOverlay) return
         when (pkg) {
             "com.sec.android.app.camera" -> visible.value = Window(true, now)
             "com.android.systemui", "com.samsung.android.honeyboard",
             "com.google.android.inputmethod.latin" -> Unit
-            else -> if (fullScreen || pkg == "com.sec.android.app.launcher") visible.value = Window(false, now)
+            else -> {
+                // One UI and third-party launchers often report non-fullscreen activities.
+                if (!fullScreen && (className?.contains("Dialog") == true ||
+                        className?.contains("PopupWindow") == true)) return
+                visible.value = Window(false, now)
+            }
         }
+    }
+
+    fun camerasReleased(now: Long) {
+        if (active && visible.value?.camera == true) visible.value = Window(false, now)
     }
 
     fun disconnected() {
         visible.value = null
+    }
+}
+
+/** Replay only events that can change the foreground activity, in timestamp order. */
+internal class PhantomForeground {
+    var at = 0L
+        private set
+    var camera = false
+        private set
+    private var activity: String? = null
+
+    fun resume(pkg: String?, name: String?, time: Long) {
+        if (time < at || pkg.isNullOrBlank() || pkg == "com.android.systemui" ||
+            pkg == "com.samsung.android.honeyboard" || pkg == "com.google.android.inputmethod.latin") return
+        at = time
+        camera = pkg == "com.sec.android.app.camera"
+        activity = if (camera) name else null
+    }
+
+    fun leave(pkg: String?, name: String?, time: Long) {
+        if (pkg != "com.sec.android.app.camera" || time < at) return
+        if (camera && activity != null && name != null && name != activity) return
+        clear(time)
+    }
+
+    fun clear(time: Long) {
+        at = time
+        camera = false
+        activity = null
     }
 }

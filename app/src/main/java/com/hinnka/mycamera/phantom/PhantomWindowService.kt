@@ -9,7 +9,8 @@ class PhantomWindowService : AccessibilityService() {
         if (!signal.active || event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString()
         signal.window(pkg, event.isFullScreen, pkg == packageName &&
-            event.className?.toString() != "com.hinnka.mycamera.MainActivity", System.currentTimeMillis())
+            event.className?.toString() != "com.hinnka.mycamera.MainActivity", System.currentTimeMillis(),
+            event.className?.toString())
     }
 
     override fun onInterrupt() = Unit

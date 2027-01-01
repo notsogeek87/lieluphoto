@@ -16,8 +16,8 @@ class CameraWindowSignalTest {
         camera()
         signal.window("com.android.systemui", true, false, 3000)
         signal.window("self", true, true, 3100)
-        signal.window("dialog", false, false, 3200)
-        assertTrue(signal.resolve(false, 2500))
+        signal.window("dialog", false, false, 3200, "android.app.Dialog")
+        assertTrue(signal.resolve(false, 1500))
     }
 
     @Test fun homeAndOtherAppsHideImmediately() {
@@ -43,5 +43,38 @@ class CameraWindowSignalTest {
         signal.active = false
         camera()
         assertNull(signal.visible.value)
+    }
+
+    @Test fun nonFullscreenLauncherClosesEvenWithoutUsageAccess() {
+        camera()
+        signal.window("other.launcher", false, false, 2100)
+        assertFalse(signal.resolve(true, 2000))
+    }
+
+    @Test fun quickExitAndOverlappingQueriesDoNotReopen() {
+        camera()
+        val state = PhantomForeground()
+        state.resume("com.sec.android.app.camera", "Camera", 2000)
+        state.leave("com.sec.android.app.camera", "Camera", 2100)
+        state.resume("com.sec.android.app.camera", "Camera", 2000)
+        assertFalse(signal.resolve(state.camera, state.at))
+        state.resume("com.sec.android.app.camera", "Camera", 2300)
+        assertTrue(signal.resolve(state.camera, state.at))
+    }
+
+    @Test fun repeatedWindowDuringSensorReleaseDoesNotCancelExit() {
+        camera()
+        signal.window("com.sec.android.app.camera", true, false, 2400)
+        signal.camerasReleased(2500)
+        assertFalse(signal.resolve(true, 2400))
+        signal.window("com.sec.android.app.camera", true, false, 2600)
+        assertTrue(signal.resolve(false, 2500))
+    }
+
+    @Test fun oldActivityStoppingDoesNotCloseNewCameraActivity() {
+        val state = PhantomForeground()
+        state.resume("com.sec.android.app.camera", "New", 3000)
+        state.leave("com.sec.android.app.camera", "Old", 3100)
+        assertTrue(state.camera)
     }
 }
