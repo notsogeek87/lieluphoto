@@ -670,19 +670,41 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 val wake = Channel<Unit>(Channel.CONFLATED)
                 cameraBusyAt = 0L
                 val cameras = context.getSystemService(CameraManager::class.java)
-                // Any app can occupy the sensor. Only wake detection, never infer the owner.
+                // Availability alone never opens Phantom. Track actual busy -> free
+                // transitions so the initial list of available cameras cannot hide it.
+                val busyIds = mutableSetOf<String>()
+                val monitorScope = this
+                var releaseJob: Job? = null
                 val callback = object : CameraManager.AvailabilityCallback() {
                     override fun onCameraUnavailable(cameraId: String) {
-                        if (!cameraVisible && !wakeJob.isCancelled) {
+                        if (wakeJob.isCancelled) return
+                        busyIds.add(cameraId)
+                        releaseJob?.cancel()
+                        if (!cameraVisible) {
                             cameraBusyAt = SystemClock.elapsedRealtime()
                             wake.trySend(Unit)
+                        }
+                    }
+
+                    override fun onCameraAvailable(cameraId: String) {
+                        if (wakeJob.isCancelled || !busyIds.remove(cameraId) || busyIds.isNotEmpty()) return
+                        wake.trySend(Unit)
+                        val current = signal.visible.value ?: return
+                        if (!current.camera) return
+                        releaseJob = monitorScope.launch {
+                            // One UI may briefly release all cameras when switching lenses.
+                            delay(500L)
+                            if (busyIds.isEmpty() && signal.visible.value === current) {
+                                // Prevent delayed usage events from reopening the old session.
+                                signal.visible.value = CameraWindowSignal.Window(false, System.currentTimeMillis())
+                            }
                         }
                     }
                 }
                 fun applyVisibility(visible: Boolean) {
                     // Retry a rejected or detached overlay even without a new activity event.
                     val missing = visible && shouldTreatAppAsStopped() &&
-                        composeView?.isAttachedToWindow == false
+                        composeView?.parent == null
                     if (missing) isWindowShown = false
                     if (visible != cameraVisible || missing) {
                         if (visible && !cameraVisible) {
@@ -729,6 +751,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         withTimeoutOrNull(interval) { wake.receive() }
                     }
                 } finally {
+                    releaseJob?.cancel()
                     if (registered) cameras?.unregisterAvailabilityCallback(callback)
                     wake.close()
                 }
@@ -1745,7 +1768,8 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     private fun removeFloatingWindow() {
         if (isWindowShown) {
             composeView?.let {
-                if (it.isAttachedToWindow) {
+                // addView can already own the view before the first frame attaches it.
+                if (it.parent != null) {
                     try {
                         windowManager.removeViewImmediate(it) // 使用同步移除
                     } catch (e: Exception) {
