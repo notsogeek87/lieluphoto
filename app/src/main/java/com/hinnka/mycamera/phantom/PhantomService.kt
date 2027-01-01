@@ -1253,7 +1253,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 Text(title, color = Color.White, fontWeight = FontWeight.Medium,
                     fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (detail.isNotEmpty()) {
-                    Text(detail, color = Color(0xFFE0E0E0), fontSize = 10.sp, lineHeight = 13.sp,
+                    Text(detail, color = Color.White, fontSize = 10.sp, lineHeight = 13.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -1303,9 +1303,9 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     }
                 }.collectAsState(initial = 2.8f)
                 val aperture = portraitFStop.takeIf { it > 0f } ?: fallback
-                LaunchedEffect(expanded, processingInfo, showFilterPicker, showApertures, showAiPicker) {
-                    if (expanded && !showFilterPicker && !showApertures && !showAiPicker) {
-                        delay(6000L)
+                LaunchedEffect(expanded, portraitEnabled, aiEnabled, showFilterPicker, showApertures, showAiPicker, showRecipeEditor) {
+                    if (expanded && !showFilterPicker && !showApertures && !showAiPicker && !showRecipeEditor) {
+                        delay(2000L)
                         expanded = false
                     }
                 }
@@ -1313,7 +1313,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 if (!showRecipeEditor) {
                     Row(
                         modifier = Modifier
-                            .padding(4.dp)
+                            .padding(horizontal = 4.dp, vertical = if (expanded) 4.dp else 6.dp)
                             .onSizeChanged {
                                 composeView?.let { view ->
                                     if (view.isAttachedToWindow) {
@@ -1323,10 +1323,10 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                                 }
                             }
                             .background(
-                                if (expanded) Color(0xE61A1C1E) else Color(0x99000000),
+                                if (expanded) Color(0xE61A1C1E) else Color(0x4D000000),
                                 RoundedCornerShape(24.dp)
                             )
-                            .padding(4.dp)
+                            .padding(horizontal = 4.dp, vertical = if (expanded) 4.dp else 2.dp)
                             .pointerInput(Unit) {
                                 detectDragGestures(
                                     onDrag = { change, dragAmount ->
