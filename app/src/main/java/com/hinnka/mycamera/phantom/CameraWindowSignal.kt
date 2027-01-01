@@ -9,8 +9,16 @@ internal class CameraWindowSignal {
 
     private var pendingReopen: Window? = null
 
-    // A close is confirmed 500 ms after the sensor became free. A new Samsung
+    // A close is confirmed after a quiet period. A new Samsung
     // window can arrive in that gap, before the next sensor callback.
+    // During cold startup Samsung may briefly close the first sensor before
+    // opening the preview. An explicit window exit still applies immediately.
+    fun releaseDelayMs(releasedAt: Long): Long {
+        val window = visible.value ?: return 500L
+        val age = releasedAt - window.at
+        return if (window.camera && age in 0L..3000L) maxOf(500L, 3000L - age) else 500L
+    }
+
     fun confirmRelease(releasedAt: Long) {
         val window = visible.value ?: return
         if (!active || !window.camera) return
@@ -24,8 +32,12 @@ internal class CameraWindowSignal {
         if (active && now - pending.at in 0L..4000L) visible.value = pending
     }
 
-    fun resolve(usage: Boolean, usageAt: Long): Boolean {
+    fun resolve(usage: Boolean, usageAt: Long, cameraPaused: Boolean = false,
+                sensorBusy: Boolean = false): Boolean {
         val window = visible.value ?: return usage
+        // A pause during the launch handoff is not an exit if the sensor
+        // is still in use. STOP, a different foreground app or release wins.
+        if (window.camera && cameraPaused && sensorBusy && usageAt - window.at in 0L..3000L) return true
         // A confirmed exit wins even on a quick back gesture. Only a later
         // camera resume can override an accessibility exit.
         if (usageAt > window.at) return usage
@@ -74,25 +86,30 @@ internal class PhantomForeground {
         private set
     var camera = false
         private set
+    var cameraPaused = false
+        private set
     private var activity: String? = null
 
     fun resume(pkg: String?, name: String?, time: Long) {
         if (time < at || pkg.isNullOrBlank() || pkg == "com.android.systemui" ||
             pkg == "com.samsung.android.honeyboard" || pkg == "com.google.android.inputmethod.latin") return
         at = time
+        cameraPaused = false
         camera = pkg == "com.sec.android.app.camera"
         activity = if (camera) name else null
     }
 
-    fun leave(pkg: String?, name: String?, time: Long) {
+    fun leave(pkg: String?, name: String?, time: Long, paused: Boolean = false) {
         if (pkg != "com.sec.android.app.camera" || time < at) return
         if (camera && activity != null && name != null && name != activity) return
         clear(time)
+        cameraPaused = paused
     }
 
     fun clear(time: Long) {
         at = time
         camera = false
+        cameraPaused = false
         activity = null
     }
 }

@@ -138,4 +138,33 @@ class CameraWindowSignalTest {
         signal.sensorStarted(7000)
         assertFalse(signal.resolve(false, 0))
     }
+
+    @Test fun startupSensorGapHasBoundedGrace() {
+        camera()
+        assertEquals(2700L, signal.releaseDelayMs(2300))
+        assertEquals(500L, signal.releaseDelayMs(4900))
+        assertEquals(500L, signal.releaseDelayMs(15000))
+        signal.window("com.sec.android.app.launcher", false, false, 2400)
+        assertFalse(signal.resolve(false, 2200, cameraPaused = true, sensorBusy = true))
+    }
+
+    @Test fun startupPauseWithActiveSensorKeepsPreviewUntilStop() {
+        camera()
+        val state = PhantomForeground()
+        state.resume("com.sec.android.app.camera", "Camera", 2000)
+        state.leave("com.sec.android.app.camera", "Camera", 2100, paused = true)
+        assertTrue(signal.resolve(state.camera, state.at, state.cameraPaused, true))
+        assertFalse(signal.resolve(state.camera, state.at, state.cameraPaused, false))
+        state.leave("com.sec.android.app.camera", "Camera", 2200)
+        assertFalse(signal.resolve(state.camera, state.at, state.cameraPaused, true))
+    }
+
+    @Test fun otherActivityOverridesStartupPause() {
+        camera()
+        val state = PhantomForeground()
+        state.leave("com.sec.android.app.camera", "Camera", 2100, paused = true)
+        state.resume("other", "Other", 2200)
+        assertFalse(signal.resolve(state.camera, state.at, state.cameraPaused, true))
+        assertFalse(signal.resolve(false, 9000, cameraPaused = true, sensorBusy = true))
+    }
 }

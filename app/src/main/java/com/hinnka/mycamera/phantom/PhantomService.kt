@@ -687,9 +687,9 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         busyIds.add(cameraId)
                         releaseJob?.cancel()
                         signal.sensorStarted(System.currentTimeMillis())
+                        wake.trySend(Unit)
                         if (!cameraVisible) {
                             cameraBusyAt = SystemClock.elapsedRealtime()
-                            wake.trySend(Unit)
                         }
                     }
 
@@ -699,7 +699,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         val releasedAt = System.currentTimeMillis()
                         releaseJob = monitorScope.launch {
                             // One UI may briefly release all cameras when switching lenses.
-                            delay(500L)
+                            delay(signal.releaseDelayMs(releasedAt))
                             if (busyIds.isEmpty()) signal.confirmRelease(releasedAt)
                         }
                     }
@@ -753,7 +753,10 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     while (isActive) {
                         val before = signal.visible.value
                         val usage = withContext(Dispatchers.IO) { tracker.isVisible() }
-                        val visible = tracker.unlocked && signal.resolve(usage, tracker.lastTransition)
+                        val visible = tracker.unlocked && signal.resolve(
+                            usage, tracker.lastTransition, tracker.cameraPaused,
+                            busyIds.isNotEmpty() || releaseJob?.isActive == true
+                        )
                         if (signal.visible.value != before) continue
                         applyVisibility(visible)
                         val interval = when {
@@ -1913,6 +1916,7 @@ private class SamsungCameraTracker(private val context: Context) {
     private var cursor = 0L
     private val state = PhantomForeground()
     val lastTransition get() = state.at
+    val cameraPaused get() = state.cameraPaused
     var unlocked = false
         private set
 
@@ -1939,7 +1943,9 @@ private class SamsungCameraTracker(private val context: Context) {
                 when (event.eventType) {
                     UsageEvents.Event.ACTIVITY_RESUMED ->
                         state.resume(event.packageName, event.className, time)
-                    UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED ->
+                    UsageEvents.Event.ACTIVITY_PAUSED ->
+                        state.leave(event.packageName, event.className, time, paused = true)
+                    UsageEvents.Event.ACTIVITY_STOPPED ->
                         state.leave(event.packageName, event.className, time)
                     UsageEvents.Event.SCREEN_NON_INTERACTIVE -> state.clear(time)
                 }
