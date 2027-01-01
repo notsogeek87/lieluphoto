@@ -54,6 +54,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -1164,9 +1169,10 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.END
+            gravity = Gravity.TOP or Gravity.START
             x = 0
-            y = displayBounds.height() / 3
+            val density = overlayContext.resources.displayMetrics.density
+            y = (displayBounds.height() * 0.71f - 24 * density).toInt().coerceAtLeast(0)
         }
     }
 
@@ -1185,12 +1191,14 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 windowParams.gravity = Gravity.BOTTOM or Gravity.END
                 windowParams.y = 0
             } else {
-                windowParams.gravity = Gravity.TOP or Gravity.END
+                windowParams.gravity = Gravity.TOP or Gravity.START
                 floatingWindowYBeforeEditor?.let {
                     windowParams.y = it
                     floatingWindowYBeforeEditor = null
                 }
             }
+            windowParams.x = if (editorVisible || expanded) 0 else
+                (getOverlayDisplayBounds().width() * 0.035f).toInt()
             windowParams.width = when {
                 editorVisible -> getOverlayDisplayBounds().width()
                 showFilterPicker -> WindowManager.LayoutParams.WRAP_CONTENT
@@ -1214,6 +1222,47 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 overlayContext.resources.displayMetrics.widthPixels,
                 overlayContext.resources.displayMetrics.heightPixels
             )
+        }
+    }
+
+    @Composable
+    private fun PhantomCapsule(aperture: Float, filter: String?, remaining: Int) {
+        val mode = stringResource(if (portraitEnabled) R.string.capture_mode_portrait else R.string.capture_mode_photo)
+        val ai = if (aiEnabled) stringResource(R.string.ai_enhance_chip) else null
+        val title = listOfNotNull(mode, ai).joinToString(" · ")
+        val detail = listOfNotNull(
+            if (portraitEnabled) apertureLabel(aperture) else null,
+            filter?.takeIf { it.isNotBlank() }
+        ).joinToString(" · ")
+        val screenWidth = getOverlayDisplayBounds().width() / overlayContext.resources.displayMetrics.density
+        Row(
+            modifier = Modifier.widthIn(max = (screenWidth * 0.32f).dp)
+                .defaultMinSize(minHeight = 32.dp)
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            androidx.compose.foundation.Canvas(Modifier.size(16.dp)) {
+                val d = size.minDimension
+                val stroke = Stroke(width = 1.2.dp.toPx())
+                for (center in listOf(Offset(.5f, .32f), Offset(.32f, .62f), Offset(.68f, .62f))) {
+                    drawCircle(Color.White, d * .26f, center * d, style = stroke)
+                }
+            }
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(title, color = Color.White, fontWeight = FontWeight.Medium,
+                    fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (detail.isNotEmpty()) {
+                    Text(detail, color = Color(0xFFE0E0E0), fontSize = 10.sp, lineHeight = 13.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            val yellow = Color(0xFFFFCE45)
+            if (remaining > 0) {
+                Text(remaining.toString(), color = yellow, fontSize = 11.sp, maxLines = 1)
+            } else {
+                Box(Modifier.size(5.dp).background(yellow, CircleShape))
+            }
         }
     }
 
@@ -1256,7 +1305,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 val aperture = portraitFStop.takeIf { it > 0f } ?: fallback
                 LaunchedEffect(expanded, processingInfo, showFilterPicker, showApertures, showAiPicker) {
                     if (expanded && !showFilterPicker && !showApertures && !showAiPicker) {
-                        delay(2000L)
+                        delay(6000L)
                         expanded = false
                     }
                 }
@@ -1273,7 +1322,10 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                                     }
                                 }
                             }
-                            .background(Color(0xFF1A1C1E).copy(alpha = 0.8f), RoundedCornerShape(24.dp))
+                            .background(
+                                if (expanded) Color(0xE61A1C1E) else Color(0x99000000),
+                                RoundedCornerShape(24.dp)
+                            )
                             .padding(4.dp)
                             .pointerInput(Unit) {
                                 detectDragGestures(
@@ -1309,7 +1361,13 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                             },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (!showFilterPicker && !showApertures && !showAiPicker) {
+                        if (!expanded) {
+                            val luts by remember { ContentRepository.getInstance(context).availableLuts }
+                                .collectAsState(initial = emptyList<com.hinnka.mycamera.lut.LutInfo>())
+                            val filter = if (currentLutId == null) luts.firstOrNull { it.isDefault }
+                                else luts.firstOrNull { it.id == currentLutId }
+                            PhantomCapsule(aperture, filter?.getName(), processPhotoTaskMap.size)
+                        } else if (!showFilterPicker && !showApertures && !showAiPicker) {
                             val remaining = processPhotoTaskMap.size
                             if (remaining > 0) {
                                 Column(modifier = Modifier.padding(horizontal = 8.dp)) {
