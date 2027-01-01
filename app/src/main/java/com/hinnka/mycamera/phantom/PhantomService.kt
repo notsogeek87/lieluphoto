@@ -686,6 +686,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         if (wakeJob.isCancelled) return
                         busyIds.add(cameraId)
                         releaseJob?.cancel()
+                        signal.sensorStarted(System.currentTimeMillis())
                         if (!cameraVisible) {
                             cameraBusyAt = SystemClock.elapsedRealtime()
                             wake.trySend(Unit)
@@ -695,10 +696,11 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     override fun onCameraAvailable(cameraId: String) {
                         if (wakeJob.isCancelled || !busyIds.remove(cameraId) || busyIds.isNotEmpty()) return
                         wake.trySend(Unit)
+                        val releasedAt = System.currentTimeMillis()
                         releaseJob = monitorScope.launch {
                             // One UI may briefly release all cameras when switching lenses.
                             delay(500L)
-                            if (busyIds.isEmpty()) signal.camerasReleased(System.currentTimeMillis())
+                            if (busyIds.isEmpty()) signal.confirmRelease(releasedAt)
                         }
                     }
                 }

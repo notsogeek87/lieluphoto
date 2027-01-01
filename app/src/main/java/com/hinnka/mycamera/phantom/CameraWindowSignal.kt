@@ -7,6 +7,23 @@ internal class CameraWindowSignal {
     data class Window(val camera: Boolean, val at: Long)
     val visible = MutableStateFlow<Window?>(null)
 
+    private var pendingReopen: Window? = null
+
+    // A close is confirmed 500 ms after the sensor became free. A new Samsung
+    // window can arrive in that gap, before the next sensor callback.
+    fun confirmRelease(releasedAt: Long) {
+        val window = visible.value ?: return
+        if (!active || !window.camera) return
+        pendingReopen = window.takeIf { it.at > releasedAt }
+        visible.value = Window(false, releasedAt)
+    }
+
+    fun sensorStarted(now: Long) {
+        val pending = pendingReopen ?: return
+        pendingReopen = null
+        if (active && now - pending.at in 0L..4000L) visible.value = pending
+    }
+
     fun resolve(usage: Boolean, usageAt: Long): Boolean {
         val window = visible.value ?: return usage
         // A confirmed exit wins even on a quick back gesture. Only a later
@@ -17,29 +34,36 @@ internal class CameraWindowSignal {
     var active = false
         set(value) {
             field = value
-            if (!value) visible.value = null
+            if (!value) disconnected()
         }
 
     fun window(pkg: String?, fullScreen: Boolean, ownOverlay: Boolean, now: Long, className: String? = null) {
         if (!active || pkg.isNullOrBlank() || ownOverlay) return
+        if (now < (pendingReopen?.at ?: visible.value?.at ?: 0L)) return
         when (pkg) {
-            "com.sec.android.app.camera" -> visible.value = Window(true, now)
+            "com.sec.android.app.camera" -> {
+                pendingReopen = null
+                visible.value = Window(true, now)
+            }
             "com.android.systemui", "com.samsung.android.honeyboard",
             "com.google.android.inputmethod.latin" -> Unit
             else -> {
                 // One UI and third-party launchers often report non-fullscreen activities.
                 if (!fullScreen && (className?.contains("Dialog") == true ||
                         className?.contains("PopupWindow") == true)) return
+                pendingReopen = null
                 visible.value = Window(false, now)
             }
         }
     }
 
     fun camerasReleased(now: Long) {
+        pendingReopen = null
         if (active && visible.value?.camera == true) visible.value = Window(false, now)
     }
 
     fun disconnected() {
+        pendingReopen = null
         visible.value = null
     }
 }

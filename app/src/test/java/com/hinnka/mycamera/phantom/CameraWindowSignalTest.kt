@@ -97,4 +97,45 @@ class CameraWindowSignalTest {
         signal.window("com.sec.android.app.launcher", false, false, 2300)
         assertFalse(gate.allow(signal.visible.value, true, true, 2400))
     }
+
+    @Test fun delayedCloseCannotEraseNewResume() {
+        camera()
+        signal.confirmRelease(2100)
+        assertFalse(signal.resolve(true, 2000))
+        assertTrue(signal.resolve(true, 2300))
+    }
+
+    @Test fun sensorArrivingAfterCloseTimerRecoversFreshWindow() {
+        camera()
+        signal.window("com.sec.android.app.camera", true, false, 2300)
+        signal.confirmRelease(2100)
+        assertFalse(signal.resolve(false, 0))
+        signal.sensorStarted(2800)
+        assertTrue(signal.resolve(false, 0))
+    }
+
+    @Test fun delayedHomeDoesNotHideNewerCamera() {
+        camera()
+        signal.window("com.sec.android.app.launcher", true, false, 1900)
+        assertTrue(signal.resolve(false, 0))
+    }
+
+    @Test fun otherAppCannotRevivePendingCamera() {
+        camera()
+        signal.confirmRelease(1800)
+        signal.window("other", true, false, 2400)
+        signal.sensorStarted(2500)
+        assertFalse(signal.resolve(false, 0))
+    }
+
+    @Test fun oldCameraCannotBeRevivedBySensorAlone() {
+        camera()
+        signal.confirmRelease(2100)
+        signal.sensorStarted(2800)
+        assertFalse(signal.resolve(false, 0))
+        signal.window("com.sec.android.app.camera", true, false, 2500)
+        signal.confirmRelease(2400)
+        signal.sensorStarted(7000)
+        assertFalse(signal.resolve(false, 0))
+    }
 }

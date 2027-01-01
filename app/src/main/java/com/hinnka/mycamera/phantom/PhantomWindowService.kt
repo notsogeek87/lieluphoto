@@ -8,6 +8,9 @@ class PhantomWindowService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!signal.active || event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString()
+        // Compare occurrence times with UsageEvents, not delivery times on the main thread.
+        val age = (android.os.SystemClock.uptimeMillis() - event.eventTime).coerceAtLeast(0L)
+        val occurredAt = System.currentTimeMillis() - age
         if (pkg == "com.android.systemui" &&
             getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true &&
             event.isFullScreen
@@ -16,7 +19,7 @@ class PhantomWindowService : AccessibilityService() {
             return
         }
         signal.window(pkg, event.isFullScreen, pkg == packageName &&
-            event.className?.toString() != "com.hinnka.mycamera.MainActivity", System.currentTimeMillis(),
+            event.className?.toString() != "com.hinnka.mycamera.MainActivity", occurredAt,
             event.className?.toString())
     }
 
