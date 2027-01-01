@@ -658,10 +658,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
             signal.active = true
             visibilityJob = lifecycleScope.launch {
                 val tracker = SamsungCameraTracker(context)
-                while (isActive) {
-                    val before = signal.visible.value
-                    val usage = withContext(Dispatchers.IO) { tracker.isVisible() }
-                    val visible = tracker.unlocked && signal.resolve(usage, tracker.lastTransition)
+                fun applyVisibility(visible: Boolean) {
                     // Retry a rejected or detached overlay even without a new activity event.
                     val missing = visible && shouldTreatAppAsStopped() &&
                         composeView?.isAttachedToWindow == false
@@ -670,8 +667,28 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         cameraVisible = visible
                         syncWindowAndObserver()
                     }
-                    // Wake immediately on a window change, even without usage access.
-                    withTimeoutOrNull(if (before != null && tracker.unlocked) 1200L else 400L) {
+                }
+
+                // A fresh window event can arrive while UsageStats is still querying One UI.
+                // Keep tracker state on the polling coroutine and check the lock independently.
+                launch {
+                    signal.visible.collect { window ->
+                        if (window != null && System.currentTimeMillis() - window.at in 0L..800L) {
+                            applyVisibility(window.camera && isScreenUnlocked(context))
+                        }
+                    }
+                }
+                while (isActive) {
+                    val before = signal.visible.value
+                    val usage = withContext(Dispatchers.IO) { tracker.isVisible() }
+                    val visible = tracker.unlocked && signal.resolve(usage, tracker.lastTransition)
+                    if (signal.visible.value != before) continue
+                    applyVisibility(visible)
+                    // Keep the slower watchdog once attached. Retry sooner during launch.
+                    val interval = if (visible && before != null &&
+                        composeView?.isAttachedToWindow == true
+                    ) 1200L else 400L
+                    withTimeoutOrNull(interval) {
                         signal.visible.first { it != before }
                     }
                 }
@@ -1744,6 +1761,10 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     }
 }
 
+private fun isScreenUnlocked(context: Context): Boolean =
+    context.getSystemService(PowerManager::class.java)?.isInteractive == true &&
+        context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
+
 /** Keep only the foreground flag. Never retain a history of other apps. */
 private class SamsungCameraTracker(private val context: Context) {
     private var cursor = 0L
@@ -1755,8 +1776,7 @@ private class SamsungCameraTracker(private val context: Context) {
 
     fun isVisible(): Boolean {
         return try {
-            unlocked = context.getSystemService(PowerManager::class.java)?.isInteractive == true &&
-                context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
+            unlocked = isScreenUnlocked(context)
             if (!unlocked) return reset()
             val ops = context.getSystemService(AppOpsManager::class.java) ?: return reset()
             if (ops.unsafeCheckOpNoThrow(
