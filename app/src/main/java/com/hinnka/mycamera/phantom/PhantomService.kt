@@ -13,7 +13,11 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
+import android.hardware.camera2.CameraManager
 import android.hardware.display.DisplayManager
+import android.util.Log
+import androidx.core.view.doOnPreDraw
+import kotlinx.coroutines.channels.Channel
 import android.net.Uri
 import com.hinnka.mycamera.ml.AiEnhanceModelManager
 import com.hinnka.mycamera.ml.AiModel
@@ -199,6 +203,9 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     private var composeView: ComposeView? = null
     private lateinit var windowParams: WindowManager.LayoutParams
     private var isWindowShown = false
+    private var buttonHidden: Boolean? = null
+    private var cameraBusyAt = 0L
+    private var cameraDetectedAt = 0L
     private var isObserverRegistered = false
     private var pipStateJob: Job? = null
 
@@ -649,6 +656,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
 
         windowManager = overlayContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         initWindowParams()
+        buttonHidden = null
         initComposeView()
         resumePending()
         visibilityJob?.cancel()
@@ -658,12 +666,31 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
             signal.active = true
             visibilityJob = lifecycleScope.launch {
                 val tracker = SamsungCameraTracker(context)
+                val wakeJob = coroutineContext[Job]!!
+                val wake = Channel<Unit>(Channel.CONFLATED)
+                cameraBusyAt = 0L
+                val cameras = context.getSystemService(CameraManager::class.java)
+                // Any app can occupy the sensor. Only wake detection, never infer the owner.
+                val callback = object : CameraManager.AvailabilityCallback() {
+                    override fun onCameraUnavailable(cameraId: String) {
+                        if (!cameraVisible && !wakeJob.isCancelled) {
+                            cameraBusyAt = SystemClock.elapsedRealtime()
+                            wake.trySend(Unit)
+                        }
+                    }
+                }
                 fun applyVisibility(visible: Boolean) {
                     // Retry a rejected or detached overlay even without a new activity event.
                     val missing = visible && shouldTreatAppAsStopped() &&
                         composeView?.isAttachedToWindow == false
                     if (missing) isWindowShown = false
                     if (visible != cameraVisible || missing) {
+                        if (visible && !cameraVisible) {
+                            cameraDetectedAt = SystemClock.elapsedRealtime()
+                            val lag = cameraDetectedAt - cameraBusyAt
+                            Log.i(TAG, "Phantom detected, sensorToDetectionMs=${lag.takeIf { cameraBusyAt > 0 && it in 0L..15000L }}")
+                        }
+                        if (!visible) cameraBusyAt = 0L
                         cameraVisible = visible
                         syncWindowAndObserver()
                     }
@@ -673,24 +700,37 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 // Keep tracker state on the polling coroutine and check the lock independently.
                 launch {
                     signal.visible.collect { window ->
+                        wake.trySend(Unit)
                         if (window != null && System.currentTimeMillis() - window.at in 0L..800L) {
                             applyVisibility(window.camera && isScreenUnlocked(context))
                         }
                     }
                 }
-                while (isActive) {
-                    val before = signal.visible.value
-                    val usage = withContext(Dispatchers.IO) { tracker.isVisible() }
-                    val visible = tracker.unlocked && signal.resolve(usage, tracker.lastTransition)
-                    if (signal.visible.value != before) continue
-                    applyVisibility(visible)
-                    // Keep the slower watchdog once attached. Retry sooner during launch.
-                    val interval = if (visible && before != null &&
-                        composeView?.isAttachedToWindow == true
-                    ) 1200L else 400L
-                    withTimeoutOrNull(interval) {
-                        signal.visible.first { it != before }
+                val registered = try {
+                    cameras?.registerAvailabilityCallback(callback, Handler(Looper.getMainLooper()))
+                    cameras != null
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "Phantom camera callback unavailable", e)
+                    false
+                }
+                try {
+                    while (isActive) {
+                        val before = signal.visible.value
+                        val usage = withContext(Dispatchers.IO) { tracker.isVisible() }
+                        val visible = tracker.unlocked && signal.resolve(usage, tracker.lastTransition)
+                        if (signal.visible.value != before) continue
+                        applyVisibility(visible)
+                        val interval = when {
+                            visible && before != null && composeView?.isAttachedToWindow == true -> 1200L
+                            !visible && tracker.unlocked && cameraBusyAt > 0L &&
+                                SystemClock.elapsedRealtime() - cameraBusyAt < 1500L -> 100L
+                            else -> 400L
+                        }
+                        withTimeoutOrNull(interval) { wake.receive() }
                     }
+                } finally {
+                    if (registered) cameras?.unregisterAvailabilityCallback(callback)
+                    wake.close()
                 }
             }
         }
@@ -726,6 +766,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 .map { it.phantomButtonHidden }
                 .distinctUntilChanged()
                 .collect { hidden ->
+                    buttonHidden = hidden
                     if (isWindowShown) {
                         updateWindowParams(hidden)
                         composeView?.let { windowManager.updateViewLayout(it, windowParams) }
@@ -1675,7 +1716,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         if (isWindowShown) return
 
         lifecycleScope.launch {
-            val hidden = userPreferencesRepository.userPreferences.map { it.phantomButtonHidden }
+            val hidden = buttonHidden ?: userPreferencesRepository.userPreferences.map { it.phantomButtonHidden }
                 .firstOrNull() ?: false
             if (!shouldTreatAppAsStopped() || (samsung && !cameraVisible)) return@launch
             updateWindowParams(hidden)
@@ -1686,6 +1727,12 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     if (!view.isAttachedToWindow) {
                         isWindowShown = true // 确定要添加后再设为 true
                         windowManager.addView(view, windowParams)
+                        if (samsung && !hidden) {
+                            val detected = cameraDetectedAt
+                            view.doOnPreDraw {
+                                Log.i(TAG, "Phantom detectionToPreDrawMs=${SystemClock.elapsedRealtime() - detected}")
+                            }
+                        }
                     }
                 } catch (e: Exception) {
                     isWindowShown = false
