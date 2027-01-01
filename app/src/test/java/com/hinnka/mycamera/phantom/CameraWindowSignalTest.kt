@@ -77,4 +77,24 @@ class CameraWindowSignalTest {
         state.leave("com.sec.android.app.camera", "Old", 3100)
         assertTrue(state.camera)
     }
+
+    @Test fun lockedCameraRequiresWindowAndSensorInEitherOrder() {
+        val gate = LockedCameraGate()
+        assertFalse(gate.allow(null, true, true, 2000))
+        camera()
+        assertFalse(gate.allow(signal.visible.value, true, false, 2100))
+        assertTrue(gate.allow(signal.visible.value, true, true, 2200))
+        assertTrue(gate.allow(signal.visible.value, true, true, 30000))
+        assertFalse(gate.allow(signal.visible.value, true, false, 30100))
+        assertFalse(gate.allow(signal.visible.value, true, true, 31000))
+    }
+
+    @Test fun lockedCameraRejectsScreenOffAndExit() {
+        val gate = LockedCameraGate()
+        camera()
+        assertTrue(gate.allow(signal.visible.value, true, true, 2100))
+        assertFalse(gate.allow(signal.visible.value, false, true, 2200))
+        signal.window("com.sec.android.app.launcher", false, false, 2300)
+        assertFalse(gate.allow(signal.visible.value, true, true, 2400))
+    }
 }

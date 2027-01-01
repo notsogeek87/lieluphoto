@@ -72,3 +72,14 @@ internal class PhantomForeground {
         activity = null
     }
 }
+
+/** Locked access needs both a recent Samsung window and a live camera session. */
+internal class LockedCameraGate {
+    private var confirmed = false
+
+    fun allow(window: CameraWindowSignal.Window?, interactive: Boolean, busy: Boolean, now: Long): Boolean {
+        confirmed = interactive && busy && window?.camera == true &&
+            (confirmed || now - window.at in 0L..4000L)
+        return confirmed
+    }
+}

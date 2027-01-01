@@ -303,6 +303,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
 
     private var portraitEnabled by mutableStateOf(phantomPrefs.getBoolean("portrait", false))
     private val samsung = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+    private var secureCamera by mutableStateOf(false)
     private var cameraVisible = false
     private var visibilityJob: Job? = null
 
@@ -696,7 +697,18 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         }
                     }
                 }
-                fun applyVisibility(visible: Boolean) {
+                val lockedGate = LockedCameraGate()
+                fun applyVisibility(normalVisible: Boolean) {
+                    val interactive = context.getSystemService(PowerManager::class.java)?.isInteractive == true
+                    val locked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false
+                    if (!interactive) signal.camerasReleased(System.currentTimeMillis())
+                    val allowed = lockedGate.allow(signal.visible.value, interactive && locked,
+                        busyIds.isNotEmpty(), System.currentTimeMillis())
+                    val visible = interactive && (if (locked) allowed else normalVisible)
+                    if (secureCamera != locked) {
+                        secureCamera = locked
+                        if (locked) removeFloatingWindow()
+                    }
                     // Retry a rejected or detached overlay even without a new activity event.
                     val missing = visible && shouldTreatAppAsStopped() &&
                         composeView?.parent == null
@@ -719,7 +731,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     signal.visible.collect { window ->
                         wake.trySend(Unit)
                         if (window != null && System.currentTimeMillis() - window.at in 0L..800L) {
-                            applyVisibility(window.camera && isScreenUnlocked(context))
+                            applyVisibility(window.camera)
                         }
                     }
                 }
@@ -738,6 +750,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         if (signal.visible.value != before) continue
                         applyVisibility(visible)
                         val interval = when {
+                            secureCamera && visible -> 200L
                             visible && before != null && composeView?.isAttachedToWindow == true -> 1200L
                             !visible && tracker.unlocked && cameraBusyAt > 0L &&
                                 SystemClock.elapsedRealtime() - cameraBusyAt < 1500L -> 100L
@@ -1217,7 +1230,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 if (phantomButtonHidden) return@setContent
 
                 val scope = rememberCoroutineScope()
-                val processingInfo = processingInfo
+                val processingInfo = if (secureCamera) null else processingInfo
                 val currentLutIdFlow = remember {
                     userPreferencesRepository.userPreferences.map {
                         it.lutId
@@ -1276,6 +1289,10 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                                 if (!expanded) {
                                     expanded = true
                                 } else {
+                                    if (secureCamera || (samsung && !isScreenUnlocked(context))) {
+                                        expanded = false
+                                        return@clickable
+                                    }
                                     context.startActivity(
                                         Intent(
                                             context,
@@ -1536,7 +1553,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                                     IconButton(
                                         onClick = {
                                             if (currentLutId != null) {
-                                                showRecipeEditor = true
+                                                if (!secureCamera && (!samsung || isScreenUnlocked(context))) showRecipeEditor = true
                                                 updateWindowParams(false)
                                                 composeView?.let {
                                                     windowManager.updateViewLayout(it, windowParams)
