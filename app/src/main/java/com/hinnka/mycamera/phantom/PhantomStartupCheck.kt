@@ -80,6 +80,7 @@ internal fun PhantomStartupCheck(activity: Activity, resume: Int) {
     }
     if (checks.isEmpty()) return
     val history = remember(resume) { PhantomTiming.timeline.snapshot() }
+    val delays = remember(resume) { PhantomTiming.timeline.delays() }
     var selected by remember(resume) { mutableStateOf(-1) }
     val close = { checks = emptyList<Check>() }
     AlertDialog(
@@ -98,6 +99,10 @@ internal fun PhantomStartupCheck(activity: Activity, resume: Int) {
                     }
                     key(selected) {
                         Column(Modifier.verticalScroll(rememberScrollState())) {
+                            delays.getOrNull(selected)?.let { sample ->
+                                Text(stringResource(R.string.ph_probe, sample.worker, sample.main),
+                                    fontSize = 13.sp, lineHeight = 17.sp)
+                            }
                             Text(stringResource(R.string.ph_time_origin), fontSize = 12.sp)
                             history[selected].forEach { entry ->
                                 Row {

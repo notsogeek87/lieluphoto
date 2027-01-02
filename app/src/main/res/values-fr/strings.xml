@@ -1604,4 +1604,5 @@
         <item>Phantom arrêté</item>
         <item>Événements omis</item>
     </string-array>
+    <string name="ph_probe">Retard maximal au lancement · Fil capteur %1$d ms · Fil principal %2$d ms</string>
 </resources>

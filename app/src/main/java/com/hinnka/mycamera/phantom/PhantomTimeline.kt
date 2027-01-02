@@ -30,11 +30,27 @@ internal enum class TracePoint {
     GAP
 }
 
+/** Confined to the sensor worker. Initial available callbacks are not exits. */
+internal class SensorOccupancy {
+    private val busyIds = mutableSetOf<String>()
+
+    fun update(id: String, busy: Boolean): Boolean {
+        val wasBusy = busyIds.isNotEmpty()
+        if (busy) busyIds.add(id) else busyIds.remove(id)
+        return wasBusy != busyIds.isNotEmpty()
+    }
+}
+
 /** Main thread, monotonic milliseconds. No content, app identifiers or disk storage. */
 internal class PhantomTimeline(private val clock: () -> Long) {
     data class Entry(val ms: Long, val point: TracePoint, val deliveryMs: Long? = null)
+    data class Delays(val worker: Long, val main: Long)
     private class Session(val start: Long) {
         val entries = mutableListOf<Entry>()
+        var delays: Delays? = null
+        fun sample(value: Delays) {
+            delays = Delays(maxOf(delays?.worker ?: 0L, value.worker), maxOf(delays?.main ?: 0L, value.main))
+        }
         var focused: Boolean? = null
         var ended = false
         var hasWindow = false
@@ -58,13 +74,28 @@ internal class PhantomTimeline(private val clock: () -> Long) {
 
     fun snapshot() = sessions.asReversed().map { it.entries.toList() }
 
-    fun sensor(busy: Boolean) {
+    private val recent = ArrayDeque<Pair<Long, Delays>>()
+    private var sensorLag: Long? = null
+
+    // Peak lateness near launch. Freeze the result so opening the diagnostic
+    // dialog later cannot change the measured launch.
+    fun probe(worker: Long, main: Long) {
         val now = clock()
+        val sample = Delays(worker, main)
+        if (recent.size >= 16) recent.removeFirst()
+        recent.addLast(now to sample)
+        current?.takeIf { !it.ended && now - it.start in 0L..1500L }?.sample(sample)
+    }
+
+    fun delays() = sessions.asReversed().map { it.delays }
+
+    fun sensor(busy: Boolean, now: Long = clock(), lag: Long? = null) {
         if (busy == (busyAt != null)) return
         busyAt = if (busy) now else null
+        sensorLag = if (busy) lag else null
         val s = current ?: return
         if (s.ended) return
-        s.append(now, if (busy) TracePoint.BUSY else TracePoint.FREE)
+        s.append(now, if (busy) TracePoint.BUSY else TracePoint.FREE, lag)
         if (!busy && s.focused == false) s.ended = true
     }
 
@@ -75,7 +106,10 @@ internal class PhantomTimeline(private val clock: () -> Long) {
             // Sensor callbacks alone cannot identify Samsung. Backfill only a recent one.
             val sensor = busyAt?.takeIf { now - it in 0L..15000L }
             s = Session(sensor ?: now)
-            if (sensor != null) s.append(sensor, TracePoint.BUSY)
+            for ((time, sample) in recent) {
+                if (now - time in 0L..6000L) s.sample(sample)
+            }
+            if (sensor != null) s.append(sensor, TracePoint.BUSY, sensorLag)
             if (sessions.size == 3) sessions.removeAt(0)
             sessions.add(s)
             current = s
@@ -91,6 +125,10 @@ internal class PhantomTimeline(private val clock: () -> Long) {
     }
 
     fun mark(point: TracePoint) {
+        if (point == TracePoint.STOP) {
+            busyAt = null
+            recent.clear()
+        }
         val s = current ?: return
         if (point == TracePoint.LOST) {
             if (s.ended || s.focused == false) return
@@ -100,7 +138,6 @@ internal class PhantomTimeline(private val clock: () -> Long) {
         s.append(clock(), point)
         if (point == TracePoint.STOP || (busyAt == null &&
             point in listOf(TracePoint.LOST, TracePoint.RELEASE, TracePoint.HIDE_USAGE))) s.ended = true
-        if (point == TracePoint.STOP) busyAt = null
     }
 
     fun request(): Long {

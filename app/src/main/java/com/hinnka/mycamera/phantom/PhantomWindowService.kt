@@ -135,8 +135,11 @@ class PhantomWindowService : AccessibilityService() {
             return service === current && readable
         }
 
-        internal fun requestCheck() {
-            if (signal.active) current?.schedule()
+        internal fun requestCheck(immediate: Boolean = false) {
+            if (!signal.active) return
+            val service = current ?: return
+            if (immediate && service.polling?.isActive == true) service.wake.trySend(Unit)
+            service.schedule()
         }
     }
 }

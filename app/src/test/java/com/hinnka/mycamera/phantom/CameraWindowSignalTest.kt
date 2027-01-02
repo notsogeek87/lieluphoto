@@ -327,4 +327,41 @@ class CameraWindowSignalTest {
         assertEquals(TracePoint.HIDDEN, events.last().point)
         assertTrue(events.any { it.point == TracePoint.GAP })
     }
+
+    @Test fun sensorWorkerOnlyForwardsFirstBusyAndFinalRelease() {
+        val sensors = SensorOccupancy()
+        assertFalse(sensors.update("0", false))
+        assertTrue(sensors.update("0", true))
+        assertFalse(sensors.update("0", true))
+        assertFalse(sensors.update("1", true))
+        assertFalse(sensors.update("0", false))
+        assertTrue(sensors.update("1", false))
+    }
+
+    @Test fun sensorTimestampSurvivesBlockedMainThread() {
+        var now = 5800L
+        val trace = PhantomTimeline { now }
+        trace.sensor(true, 1000, 4800)
+        trace.signal(TracePoint.WINDOW, 4700)
+        val rows = trace.snapshot().single()
+        assertEquals(4800L, rows.first().deliveryMs)
+        assertEquals(4800L, rows.last().ms)
+        assertEquals(4700L, rows.last().deliveryMs)
+    }
+
+    @Test fun launchDelaysExpireAndRemainSeparate() {
+        var now = 0L
+        val trace = PhantomTimeline { now }
+        trace.probe(5, 4600)
+        trace.signal(TracePoint.WINDOW)
+        now = 500
+        trace.probe(8, 2)
+        trace.mark(TracePoint.LOST)
+        now = 8000
+        trace.probe(4300, 3)
+        trace.signal(TracePoint.WINDOW)
+        now += 3000
+        trace.probe(9000, 9000)
+        assertEquals(listOf(PhantomTimeline.Delays(4300, 3), PhantomTimeline.Delays(8, 4600)), trace.delays())
+    }
 }

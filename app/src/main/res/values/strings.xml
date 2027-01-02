@@ -1641,4 +1641,5 @@
         <item>Phantom stopped</item>
         <item>Earlier events omitted</item>
     </string-array>
+    <string name="ph_probe">Peak delay near launch · Sensor thread %1$d ms · Main thread %2$d ms</string>
 </resources>

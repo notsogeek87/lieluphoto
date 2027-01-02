@@ -679,36 +679,32 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 val cameras = context.getSystemService(CameraManager::class.java)
                 // Availability alone never opens Phantom. Track actual busy -> free
                 // transitions so the initial list of available cameras cannot hide it.
-                val busyIds = mutableSetOf<String>()
+                var sensorBusy = false
                 val monitorScope = this
                 var releaseJob: Job? = null
-                val callback = object : CameraManager.AvailabilityCallback() {
-                    override fun onCameraUnavailable(cameraId: String) {
-                        if (wakeJob.isCancelled) return
-                        if (busyIds.isEmpty()) PhantomTiming.timeline.sensor(true)
-                        busyIds.add(cameraId)
+                val monitor = PhantomSensorMonitor(
+                    cameras, context.getSystemService(PowerManager::class.java)
+                ) { busy, received, lag ->
+                    if (!wakeJob.isCancelled) {
+                        sensorBusy = busy
+                        PhantomTiming.timeline.sensor(busy, received, lag)
                         releaseJob?.cancel()
-                        signal.sensorStarted(System.currentTimeMillis())
-                        PhantomWindowService.requestCheck()
-                        wake.trySend(Unit)
-                        if (!cameraVisible && (cameraBusyAt == 0L || SystemClock.elapsedRealtime() - cameraBusyAt > 15000L)) {
-                            cameraBusyAt = SystemClock.elapsedRealtime()
-                        }
-                    }
-
-                    override fun onCameraAvailable(cameraId: String) {
-                        if (wakeJob.isCancelled || !busyIds.remove(cameraId) || busyIds.isNotEmpty()) return
-                        wake.trySend(Unit)
-                        PhantomTiming.timeline.sensor(false)
-                        val releasedAt = System.currentTimeMillis()
-                        releaseJob = monitorScope.launch {
-                            // One UI may briefly release all cameras when switching lenses.
-                            delay(signal.releaseDelayMs(releasedAt))
-                            if (busyIds.isEmpty()) {
-                                if (signal.visible.value?.camera == true) PhantomTiming.timeline.mark(TracePoint.RELEASE)
-                                signal.confirmRelease(releasedAt)
+                        if (busy) {
+                            signal.sensorStarted(System.currentTimeMillis())
+                            if (!cameraVisible) cameraBusyAt = received
+                            PhantomWindowService.requestCheck(immediate = true)
+                        } else {
+                            val releasedAt = System.currentTimeMillis()
+                            releaseJob = monitorScope.launch {
+                                // One UI may briefly release all cameras when switching lenses.
+                                delay(signal.releaseDelayMs(releasedAt))
+                                if (!sensorBusy) {
+                                    if (signal.visible.value?.camera == true) PhantomTiming.timeline.mark(TracePoint.RELEASE)
+                                    signal.confirmRelease(releasedAt)
+                                }
                             }
                         }
+                        wake.trySend(Unit)
                     }
                 }
                 val lockedGate = LockedCameraGate()
@@ -717,7 +713,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     val locked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false
                     if (!interactive) signal.camerasReleased(System.currentTimeMillis())
                     val allowed = lockedGate.allow(signal.visible.value, interactive && locked,
-                        busyIds.isNotEmpty(), System.currentTimeMillis())
+                        sensorBusy, System.currentTimeMillis())
                     val visible = interactive && (if (locked) allowed else normalVisible)
                     if (secureCamera != locked) {
                         secureCamera = locked
@@ -760,23 +756,17 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 }
                 // Replay the validated launch before waiting on a cold UsageStats query.
                 if (signal.visible.value?.camera == true) applyVisibility(true)
-                val registered = try {
-                    cameras?.registerAvailabilityCallback(callback, Handler(Looper.getMainLooper()))
-                    cameras != null
-                } catch (e: RuntimeException) {
-                    Log.w(TAG, "Phantom camera callback unavailable", e)
-                    false
-                }
                 try {
+                    monitor.start()
                     while (isActive) {
                         // Restart checks after a screen wake or a slow Samsung launch,
                         // even when One UI sends no second accessibility event.
-                        if (busyIds.isNotEmpty() && !cameraVisible) PhantomWindowService.requestCheck()
+                        if (sensorBusy && !cameraVisible) PhantomWindowService.requestCheck()
                         val before = signal.visible.value
                         val usage = withContext(Dispatchers.IO) { tracker.isVisible() }
                         val visible = tracker.unlocked && signal.resolve(
                             usage, tracker.lastTransition, tracker.cameraPaused,
-                            busyIds.isNotEmpty() || releaseJob?.isActive == true
+                            sensorBusy || releaseJob?.isActive == true
                         )
                         if (signal.visible.value != before) continue
                         applyVisibility(visible, tracker.unlocked && tracker.lastTransition > (before?.at ?: 0L))
@@ -791,7 +781,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     }
                 } finally {
                     releaseJob?.cancel()
-                    if (registered) cameras?.unregisterAvailabilityCallback(callback)
+                    monitor.close()
                     wake.close()
                 }
             }
