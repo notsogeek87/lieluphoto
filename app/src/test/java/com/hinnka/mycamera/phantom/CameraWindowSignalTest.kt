@@ -229,4 +229,36 @@ class CameraWindowSignalTest {
         signal.verifyFocus(true, 2600)
         assertTrue(signal.resolve(false, 2300))
     }
+
+    @Test fun coldContentShowsBeforeConfirmationAndSurvivesExpiry() {
+        val preview = checkNotNull(signal.previewContent(2000, 2040))
+        assertTrue(signal.resolve(false, 0))
+        signal.verifyFocus(true, 2080)
+        signal.expirePreview(preview)
+        assertTrue(signal.resolve(false, 0))
+    }
+
+    @Test fun unconfirmedContentCannotPersistOrShowOnKeyguard() {
+        val preview = checkNotNull(signal.previewContent(2000, 2040))
+        assertFalse(LockedCameraGate().allow(preview, true, true, 2100))
+        assertNull(signal.previewContent(2400, 2400))
+        signal.expirePreview(preview)
+        assertFalse(signal.resolve(false, 0))
+        assertTrue(signal.resolve(true, 2150))
+    }
+
+    @Test fun otherForegroundImmediatelyRejectsPreviewAndLateContent() {
+        signal.previewContent(2000, 2040)
+        signal.verifyFocus(false, 2050)
+        assertFalse(signal.resolve(false, 0))
+        assertNull(signal.previewContent(2040, 2100))
+        assertNull(signal.previewContent(2200, 3000))
+    }
+
+    @Test fun normalLaunchReplacesPreviewEvenAtSameTimestamp() {
+        val preview = checkNotNull(signal.previewContent(2000, 2000))
+        camera()
+        signal.expirePreview(preview)
+        assertTrue(signal.resolve(false, 0))
+    }
 }

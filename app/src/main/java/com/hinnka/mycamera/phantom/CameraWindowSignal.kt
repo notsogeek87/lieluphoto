@@ -4,7 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 /** Main-thread only. No package names, screen contents or event history retained. */
 internal class CameraWindowSignal {
-    data class Window(val camera: Boolean, val at: Long)
+    data class Window(val camera: Boolean, val at: Long, val provisional: Boolean = false)
     val visible = MutableStateFlow<Window?>(null)
 
     private var pendingReopen: Window? = null
@@ -32,6 +32,19 @@ internal class CameraWindowSignal {
         if (active && now - pending.at in 0L..4000L) visible.value = pending
     }
 
+    // On a cold start Samsung sometimes sends content before window state.
+    // Only the first fresh event gets a short preview, never extend it on redraw.
+    fun previewContent(at: Long, now: Long): Window? {
+        val current = visible.value
+        if (!active || current?.camera == true || now - at !in 0L..300L) return null
+        if (current != null && at <= current.at) return null
+        return Window(true, at, provisional = true).also { publish(it) }
+    }
+
+    fun expirePreview(preview: Window) {
+        if (preview.provisional && visible.value === preview) publish(Window(false, preview.at))
+    }
+
     // A missing root during a window transition is inconclusive. Confirm exits
     // promptly, but let the launcher finish handing off a new camera window.
     fun verifyFocus(camera: Boolean?, sampledAt: Long) {
@@ -39,7 +52,12 @@ internal class CameraWindowSignal {
         val current = visible.value
         if (current != null) {
             val age = sampledAt - current.at
-            if (age < 0 || (!camera && current.camera && age < 400L)) return
+            if (age < 0) return
+            if (current.provisional) {
+                publish(Window(camera, sampledAt))
+                return
+            }
+            if (!camera && current.camera && age < 400L) return
             if (camera == current.camera && age < 500L) return
         }
         publish(Window(camera, sampledAt))
@@ -150,7 +168,7 @@ internal class LockedCameraGate {
     private var confirmed = false
 
     fun allow(window: CameraWindowSignal.Window?, interactive: Boolean, busy: Boolean, now: Long): Boolean {
-        confirmed = interactive && busy && window?.camera == true &&
+        confirmed = interactive && busy && window?.camera == true && !window.provisional &&
             (confirmed || now - window.at in 0L..4000L)
         return confirmed
     }

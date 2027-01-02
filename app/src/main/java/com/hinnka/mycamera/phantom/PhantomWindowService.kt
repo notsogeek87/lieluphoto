@@ -12,6 +12,8 @@ class PhantomWindowService : AccessibilityService() {
     private val scope = MainScope()
     private var polling: Job? = null
     private var until = 0L
+    private val wake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    private var lastPreview = -5000L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -21,11 +23,25 @@ class PhantomWindowService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!signal.acceptsEvents || event?.packageName?.toString() != CAMERA) return
+        val uptime = SystemClock.uptimeMillis()
+        val now = System.currentTimeMillis()
+        val at = now - (uptime - event.eventTime).coerceAtLeast(0L)
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val age = (SystemClock.uptimeMillis() - event.eventTime).coerceAtLeast(0L)
-            signal.window(CAMERA, event.isFullScreen, false, System.currentTimeMillis() - age)
+            signal.window(CAMERA, event.isFullScreen, false, at)
+        } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            event.windowId >= 0 && uptime - lastPreview >= 5000L &&
+            signal.visible.value?.camera != true &&
+            getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == false
+        ) {
+            signal.previewContent(at, now)?.let { preview ->
+                lastPreview = uptime
+                wake.trySend(Unit)
+                scope.launch {
+                    delay(750L)
+                    signal.expirePreview(preview)
+                }
+            }
         }
-        // Content changes only wake verification, never imply foreground ownership.
         requestCheck()
     }
 
@@ -40,7 +56,7 @@ class PhantomWindowService : AccessibilityService() {
                 val sampledAt = System.currentTimeMillis()
                 val camera = withContext(Dispatchers.IO) { focusedCamera() }
                 if (before === signal.visible.value) signal.verifyFocus(camera, sampledAt)
-                delay(250L)
+                withTimeoutOrNull(250L) { wake.receive() }
             }
         }
     }
