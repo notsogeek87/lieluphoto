@@ -1591,13 +1591,17 @@
     <string name="phantom_render">Rendering</string>
     <string name="phantom_writing">Saving</string>
     <string name="phantom_remaining_count">Remaining · %1$d</string>
-    <string name="ph_check_title">Phantom settings</string>
-    <string name="ph_check_help">For Samsung Camera, check the items below. Direct detection uses Android accessibility to check the focused app. Android grants screen access. Phantom reads only the app identifier, never text or images. Usage access is an optional fallback.</string>
-    <string name="ph_check_overlay">Allow display over other apps</string>
-    <string name="ph_check_files">Allow all files access for photo processing</string>
-    <string name="ph_check_direct">Enable Phantom in Accessibility → Installed apps</string>
-    <string name="ph_check_reconnect">Phantom is enabled but disconnected. Turn it off and on in Accessibility.</string>
-    <string name="ph_check_usage">Optional fallback · Usage access</string>
+    <string name="ph_check_title">Phantom · Access check</string>
+    <string name="ph_check_help">Tap an arrow to open Android settings. Accessibility checks the current app without reading text or images.</string>
+    <string name="ph_check_overlay">Display over other apps</string>
+    <string name="ph_check_files">All files access for processing</string>
+    <string name="ph_check_direct">Accessibility → Installed apps → Phantom</string>
+    <string name="ph_check_reconnect">Window access not confirmed · Turn Phantom off and back on in Accessibility</string>
+    <string name="ph_check_usage">Usage access (optional fallback)</string>
     <string name="ph_check_restricted">Background activity restricted · Check battery settings</string>
     <string name="ph_check_monitor">Phantom monitor stopped · Check app settings</string>
+    <string name="ph_enabled">Phantom enabled</string>
+    <string name="ph_disabled">Phantom off · Enable it in LieluPhoto settings</string>
+    <string name="ph_running">Background monitor running</string>
+    <string name="ph_battery">Battery → Unrestricted (recommended)</string>
 </resources>

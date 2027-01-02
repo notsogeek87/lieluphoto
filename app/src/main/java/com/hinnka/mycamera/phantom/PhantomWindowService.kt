@@ -47,10 +47,11 @@ class PhantomWindowService : AccessibilityService() {
 
     private fun focusedCamera(): Boolean? {
         return try {
-            val focused = windows.firstOrNull { it.isFocused } ?: return null
-            if (focused.type != AccessibilityWindowInfo.TYPE_APPLICATION) return false
-            val owner = focused.root?.packageName?.toString() ?: return null
-            owner == CAMERA
+            val focused = windows.firstOrNull { it.isFocused }
+            if (focused != null && focused.type != AccessibilityWindowInfo.TYPE_APPLICATION) return false
+            // One UI can supply the active root before populating the window list.
+            val owner = focused?.root?.packageName ?: rootInActiveWindow?.packageName ?: return null
+            owner.toString() == CAMERA
         } catch (_: RuntimeException) {
             null // Service rebinding or window already removed. Keep the existing fallback.
         }
@@ -82,6 +83,24 @@ class PhantomWindowService : AccessibilityService() {
         internal val signal = CameraWindowSignal()
         private var current: PhantomWindowService? = null
         internal val connected get() = current != null
+
+        internal suspend fun windowAccessReady(): Boolean {
+            val service = current ?: return false
+            val info = service.serviceInfo ?: return false
+            val flags = android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            val capability = android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT
+            if (info.flags and flags == 0 || info.capabilities and capability == 0) return false
+            val readable = withContext(Dispatchers.IO) {
+                try {
+                    service.windows.any { it.isFocused && it.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                        it.root?.packageName == service.packageName } ||
+                        service.rootInActiveWindow?.packageName == service.packageName
+                } catch (_: RuntimeException) {
+                    false
+                }
+            }
+            return service === current && readable
+        }
 
         internal fun requestCheck() {
             if (signal.active) current?.schedule()

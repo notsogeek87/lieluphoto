@@ -1554,13 +1554,17 @@
     <string name="phantom_render">Rendu</string>
     <string name="phantom_writing">Enregistrement</string>
     <string name="phantom_remaining_count">À terminer · %1$d</string>
-    <string name="ph_check_title">Réglages de Phantom</string>
-    <string name="ph_check_help">Pour utiliser Phantom avec l’APN Samsung, vérifie les points ci-dessous. Android autorise le service d’accessibilité à consulter l’écran. Phantom vérifie seulement l’identité de l’application au premier plan, sans lire de texte ni d’image. Les données d’utilisation servent de secours facultatif.</string>
-    <string name="ph_check_overlay">Autoriser la superposition</string>
-    <string name="ph_check_files">Autoriser l’accès à tous les fichiers pour traiter les photos</string>
-    <string name="ph_check_direct">Activer Phantom dans Accessibilité → Applications installées</string>
-    <string name="ph_check_reconnect">Phantom est activé mais déconnecté. Désactive-le puis réactive-le dans Accessibilité.</string>
-    <string name="ph_check_usage">Détection de secours facultative · Accès aux données d’utilisation</string>
+    <string name="ph_check_title">Phantom · Vérification des accès</string>
+    <string name="ph_check_help">Touche une flèche pour ouvrir le réglage Android. L’accessibilité vérifie l’application au premier plan sans lire de texte ni d’image.</string>
+    <string name="ph_check_overlay">Apparition par-dessus les autres applis</string>
+    <string name="ph_check_files">Accès à tous les fichiers pour le traitement</string>
+    <string name="ph_check_direct">Accessibilité → Applications installées → Phantom</string>
+    <string name="ph_check_reconnect">Accès aux fenêtres non confirmé · Désactive puis réactive Phantom dans Accessibilité</string>
+    <string name="ph_check_usage">Accès aux données d’utilisation (secours facultatif)</string>
     <string name="ph_check_restricted">Activité en arrière-plan restreinte · Vérifier la batterie</string>
     <string name="ph_check_monitor">Surveillance Phantom arrêtée · Vérifier les réglages de l’application</string>
+    <string name="ph_enabled">Mode Phantom activé</string>
+    <string name="ph_disabled">Phantom désactivé · À activer dans les réglages de LieluPhoto</string>
+    <string name="ph_running">Surveillance en cours</string>
+    <string name="ph_battery">Batterie → Non restreinte (conseillé)</string>
 </resources>

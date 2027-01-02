@@ -755,6 +755,9 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 }
                 try {
                     while (isActive) {
+                        // Restart checks after a screen wake or a slow Samsung launch,
+                        // even when One UI sends no second accessibility event.
+                        if (busyIds.isNotEmpty() && !cameraVisible) PhantomWindowService.requestCheck()
                         val before = signal.visible.value
                         val usage = withContext(Dispatchers.IO) { tracker.isVisible() }
                         val visible = tracker.unlocked && signal.resolve(
