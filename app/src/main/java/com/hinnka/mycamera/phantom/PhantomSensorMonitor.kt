@@ -59,7 +59,8 @@ internal class PhantomSensorMonitor(
     fun start() {
         worker.post {
             if (stopped.get()) return@post
-            probe(SystemClock.uptimeMillis())
+            // Keep periodic launch diagnostics off the release path.
+            if (com.hinnka.mycamera.BuildConfig.DEBUG) probe(SystemClock.uptimeMillis())
             try {
                 cameras?.registerAvailabilityCallback(callback, worker)
                 registered = cameras != null
