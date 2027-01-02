@@ -38,6 +38,7 @@ private data class Check(val label: Int, val ok: Boolean, val action: String? = 
 @Composable
 internal fun PhantomStartupCheck(activity: Activity, resume: Int) {
     var checks by remember(resume) { mutableStateOf(emptyList<Check>()) }
+    var snapshot by remember(resume) { mutableStateOf(android.os.Bundle()) }
     LaunchedEffect(resume) {
         if (resume == 0) return@LaunchedEffect
         val active = PhantomMonitorService.enabled(activity)
@@ -55,11 +56,14 @@ internal fun PhantomStartupCheck(activity: Activity, resume: Int) {
             AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), pkg
         ) == AppOpsManager.MODE_ALLOWED
         val restricted = activity.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true
-        var ready = enabled && PhantomWindowService.windowAccessReady()
-        if (enabled && !ready) {
+        var result = overlayCheck(activity)
+        if (enabled && !result.getBoolean("ready")) {
             delay(700L)
-            ready = PhantomWindowService.windowAccessReady()
+            result = overlayCheck(activity)
         }
+        snapshot = result
+        val ready = enabled && result.getBoolean("ready")
+        val running = PhantomMonitorService.running && result.getBoolean("monitor")
         val unrestricted = activity.getSystemService(android.os.PowerManager::class.java)
             ?.isIgnoringBatteryOptimizations(pkg) == true
         val details = Settings.ACTION_APPLICATION_DETAILS_SETTINGS
@@ -69,18 +73,28 @@ internal fun PhantomStartupCheck(activity: Activity, resume: Int) {
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION, true))
             add(Check(R.string.ph_check_files, Environment.isExternalStorageManager(),
                 Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, true))
-            add(Check(if (enabled && !ready) R.string.ph_check_reconnect else R.string.ph_check_direct,
+            add(Check(if (enabled && !result.getBoolean("ready")) R.string.ph_check_reconnect else R.string.ph_check_direct,
                 ready, Settings.ACTION_ACCESSIBILITY_SETTINGS))
             add(Check(R.string.ph_check_usage, usage, Settings.ACTION_USAGE_ACCESS_SETTINGS))
             add(Check(if (restricted) R.string.ph_check_restricted else R.string.ph_battery,
                 unrestricted && !restricted, details, true))
-            if (active) add(Check(if (PhantomMonitorService.running) R.string.ph_running else
-                R.string.ph_check_monitor, PhantomMonitorService.running, details, true))
+            if (active) add(Check(if (running) R.string.ph_running else
+                R.string.ph_check_monitor, running, details, true))
         }.sortedBy { it.ok }
     }
     if (checks.isEmpty()) return
-    val history = remember(resume) { PhantomTiming.timeline.snapshot() }
-    val delays = remember(resume) { PhantomTiming.timeline.delays() }
+    val history = remember(snapshot) {
+        List(snapshot.getInt("count")) { index ->
+            snapshot.getLongArray("events$index")!!.toList().chunked(3).map { (ms, point, lag) ->
+                PhantomTimeline.Entry(ms, TracePoint.values()[point.toInt()], lag.takeIf { it >= 0 })
+            }
+        }
+    }
+    val delays = remember(snapshot) {
+        history.indices.map { index ->
+            snapshot.getLongArray("delay$index")?.let { PhantomTimeline.Delays(it[0], it[1]) }
+        }
+    }
     var selected by remember(resume) { mutableStateOf(-1) }
     val close = { checks = emptyList<Check>() }
     AlertDialog(
@@ -121,9 +135,9 @@ internal fun PhantomStartupCheck(activity: Activity, resume: Int) {
                     TextButton(onClick = { selected = 0 }) { Text(stringResource(R.string.ph_timeline)) }
                 } else Text(stringResource(R.string.ph_empty_trace))
                 Text(stringResource(R.string.ph_check_help))
-                PhantomTiming.drawDelay?.let { draw ->
+                snapshot.getLong("draw", -1L).takeIf { it >= 0 }?.let { draw ->
                     Text(stringResource(R.string.ph_last_timing,
-                        PhantomTiming.sensorDelay?.toString() ?: "—", draw))
+                        snapshot.getLong("sensor", -1L).takeIf { it >= 0 }?.toString() ?: "—", draw))
                 }
                 checks.forEach { item ->
                     if (item.ok || item.action == null) {

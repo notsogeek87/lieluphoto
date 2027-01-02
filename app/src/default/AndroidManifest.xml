@@ -11,6 +11,11 @@
 
     <application>
         <service
+            android:name=".phantom.PhantomOverlayService"
+            android:process=":phantom"
+            android:exported="false" />
+        <service
+            android:process=":phantom"
             android:name=".phantom.PhantomWindowService"
             android:label="@string/phantom_window_title"
             android:exported="true"

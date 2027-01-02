@@ -35,6 +35,8 @@ class MyCameraApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Only the main process owns preferences, media observers and photo processing.
+        if (Application.getProcessName() == "$packageName:phantom") return
         StartupTrace.mark("Application.onCreate start")
         instance = this
         applicationScope.launch(Dispatchers.Default) {

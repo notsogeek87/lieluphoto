@@ -207,10 +207,9 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     private lateinit var windowManager: WindowManager
     private var composeView: ComposeView? = null
     private lateinit var windowParams: WindowManager.LayoutParams
-    private var isWindowShown = false
+    private var isWindowShown by mutableStateOf(false)
     private var buttonHidden: Boolean? = null
-    private var cameraBusyAt = 0L
-    private var cameraDetectedAt = 0L
+    private var overlayAllowed by mutableStateOf(false)
     private var isObserverRegistered = false
     private var pipStateJob: Job? = null
 
@@ -668,121 +667,41 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         visibilityJob?.cancel()
         cameraVisible = false
         if (samsung) {
-            val signal = PhantomWindowService.signal
-            signal.configure(true, System.currentTimeMillis())
-            PhantomWindowService.requestCheck()
             visibilityJob = lifecycleScope.launch {
-                val tracker = SamsungCameraTracker(context)
-                val wakeJob = coroutineContext[Job]!!
-                val wake = Channel<Unit>(Channel.CONFLATED)
-                cameraBusyAt = 0L
-                val cameras = context.getSystemService(CameraManager::class.java)
-                // Availability alone never opens Phantom. Track actual busy -> free
-                // transitions so the initial list of available cameras cannot hide it.
-                var sensorBusy = false
-                val monitorScope = this
-                var releaseJob: Job? = null
-                val monitor = PhantomSensorMonitor(
-                    cameras, context.getSystemService(PowerManager::class.java)
-                ) { busy, received, lag ->
-                    if (!wakeJob.isCancelled) {
-                        sensorBusy = busy
-                        PhantomTiming.timeline.sensor(busy, received, lag)
-                        releaseJob?.cancel()
-                        if (busy) {
-                            signal.sensorStarted(System.currentTimeMillis())
-                            if (!cameraVisible) cameraBusyAt = received
-                            PhantomWindowService.requestCheck(immediate = true)
-                        } else {
-                            val releasedAt = System.currentTimeMillis()
-                            releaseJob = monitorScope.launch {
-                                // One UI may briefly release all cameras when switching lenses.
-                                delay(signal.releaseDelayMs(releasedAt))
-                                if (!sensorBusy) {
-                                    if (signal.visible.value?.camera == true) PhantomTiming.timeline.mark(TracePoint.RELEASE)
-                                    signal.confirmRelease(releasedAt)
-                                }
-                            }
-                        }
-                        wake.trySend(Unit)
+                val settings = combine(
+                    userPreferencesRepository.userPreferences,
+                    ContentRepository.getInstance(context).availableLuts,
+                    androidx.compose.runtime.snapshotFlow {
+                        CapsuleState(portraitEnabled, aiEnabled, portraitFStop, processPhotoTaskMap.size,
+                            expanded && isWindowShown, overlayAllowed)
+                    }
+                ) { prefs, luts, state ->
+                    val lut = if (prefs.lutId == null) luts.firstOrNull { it.isDefault }
+                        else luts.firstOrNull { it.id == prefs.lutId }
+                    state.copy(
+                        aperture = state.aperture.takeIf { it > 0f }
+                            ?: prefs.defaultVirtualAperture.takeIf { it > 0f } ?: 2.8f,
+                        filter = lut?.getName(), hidden = prefs.phantomButtonHidden
+                    )
+                }.distinctUntilChanged()
+                bindCapsule(context, settings) { visible, locked, tapped, y ->
+                    cameraVisible = visible
+                    if (!visible || locked != secureCamera) {
+                        removeFloatingWindow()
+                        expanded = false
+                    }
+                    secureCamera = locked
+                    if (visible && tapped && shouldTreatAppAsStopped() &&
+                        (locked || isScreenUnlocked(context))) {
+                        windowParams.y = y
+                        expanded = true
+                        showFloatingWindow()
                     }
                 }
-                val lockedGate = LockedCameraGate()
-                fun applyVisibility(normalVisible: Boolean, viaUsage: Boolean = false) {
-                    val interactive = context.getSystemService(PowerManager::class.java)?.isInteractive == true
-                    val locked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false
-                    if (!interactive) signal.camerasReleased(System.currentTimeMillis())
-                    val allowed = lockedGate.allow(signal.visible.value, interactive && locked,
-                        sensorBusy, System.currentTimeMillis())
-                    val visible = interactive && (if (locked) allowed else normalVisible)
-                    if (secureCamera != locked) {
-                        secureCamera = locked
-                        if (locked) removeFloatingWindow()
-                    }
-                    // Retry a rejected or detached overlay even without a new activity event.
-                    val missing = visible && shouldTreatAppAsStopped() &&
-                        (!isWindowShown || composeView?.parent == null)
-                    if (missing) isWindowShown = false
-                    if (visible != cameraVisible || missing) {
-                        if (visible && !cameraVisible) {
-                            PhantomTiming.timeline.signal(if (viaUsage) TracePoint.USAGE else TracePoint.DETECTED)
-                            if (!shouldTreatAppAsStopped()) PhantomTiming.timeline.mark(TracePoint.DEFER)
-                            cameraDetectedAt = SystemClock.elapsedRealtime()
-                            val lag = cameraDetectedAt - cameraBusyAt
-                            Log.i(TAG, "Phantom detected, sensorToDetectionMs=${lag.takeIf { cameraBusyAt > 0 && it in 0L..15000L }}")
-                        }
-                        if (!visible) {
-                            PhantomTiming.timeline.mark(when {
-                                !interactive || locked -> TracePoint.HIDE_LOCK
-                                viaUsage -> TracePoint.HIDE_USAGE
-                                else -> TracePoint.HIDE_WINDOW
-                            })
-                            cameraBusyAt = 0L
-                        }
-                        cameraVisible = visible
-                        syncWindowAndObserver()
-                    }
-                }
-
-                // A fresh window event can arrive while UsageStats is still querying One UI.
-                // Keep tracker state on the polling coroutine and check the lock independently.
-                launch {
-                    signal.visible.collect { window ->
-                        wake.trySend(Unit)
-                        if (window != null && System.currentTimeMillis() - window.at in 0L..800L) {
-                            applyVisibility(window.camera)
-                        }
-                    }
-                }
-                // Replay the validated launch before waiting on a cold UsageStats query.
-                if (signal.visible.value?.camera == true) applyVisibility(true)
-                try {
-                    monitor.start()
-                    while (isActive) {
-                        // Restart checks after a screen wake or a slow Samsung launch,
-                        // even when One UI sends no second accessibility event.
-                        if (sensorBusy && !cameraVisible) PhantomWindowService.requestCheck()
-                        val before = signal.visible.value
-                        val usage = withContext(Dispatchers.IO) { tracker.isVisible() }
-                        val visible = tracker.unlocked && signal.resolve(
-                            usage, tracker.lastTransition, tracker.cameraPaused,
-                            sensorBusy || releaseJob?.isActive == true
-                        )
-                        if (signal.visible.value != before) continue
-                        applyVisibility(visible, tracker.unlocked && tracker.lastTransition > (before?.at ?: 0L))
-                        val interval = when {
-                            secureCamera && visible -> 200L
-                            visible && before != null && composeView?.isAttachedToWindow == true -> 1200L
-                            !visible && tracker.unlocked && cameraBusyAt > 0L &&
-                                SystemClock.elapsedRealtime() - cameraBusyAt < 1500L -> 100L
-                            else -> 400L
-                        }
-                        withTimeoutOrNull(interval) { wake.receive() }
-                    }
-                } finally {
-                    releaseJob?.cancel()
-                    monitor.close()
-                    wake.close()
+            }
+            lifecycleScope.launch {
+                androidx.compose.runtime.snapshotFlow { expanded }.collect {
+                    if (!it && isWindowShown) removeFloatingWindow()
                 }
             }
         }
@@ -849,6 +768,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     }
 
     private fun syncWindowAndObserver() {
+        overlayAllowed = shouldTreatAppAsStopped()
         if (shouldTreatAppAsStopped()) {
             showFloatingWindow()
             registerObserver()
@@ -1241,47 +1161,6 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         }
     }
 
-    @Composable
-    private fun PhantomCapsule(aperture: Float, filter: String?, remaining: Int) {
-        val mode = stringResource(if (portraitEnabled) R.string.capture_mode_portrait else R.string.capture_mode_photo)
-        val ai = if (aiEnabled) stringResource(R.string.ai_enhance_chip) else null
-        val title = listOfNotNull(mode, ai).joinToString(" · ")
-        val detail = listOfNotNull(
-            if (portraitEnabled) apertureLabel(aperture) else null,
-            filter?.takeIf { it.isNotBlank() }
-        ).joinToString(" · ")
-        val screenWidth = getOverlayDisplayBounds().width() / overlayContext.resources.displayMetrics.density
-        Row(
-            modifier = Modifier.widthIn(max = (screenWidth * 0.32f).dp)
-                .defaultMinSize(minHeight = 32.dp)
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            androidx.compose.foundation.Canvas(Modifier.size(16.dp)) {
-                val d = size.minDimension
-                val stroke = Stroke(width = 1.2.dp.toPx())
-                for (center in listOf(Offset(.5f, .32f), Offset(.32f, .62f), Offset(.68f, .62f))) {
-                    drawCircle(Color.White, d * .26f, center * d, style = stroke)
-                }
-            }
-            Column(Modifier.weight(1f, fill = false)) {
-                Text(title, color = Color.White, fontWeight = FontWeight.Medium,
-                    fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (detail.isNotEmpty()) {
-                    Text(detail, color = Color.White, fontSize = 10.sp, lineHeight = 13.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            val yellow = Color(0xFFFFCE45)
-            if (remaining > 0) {
-                Text(remaining.toString(), color = yellow, fontSize = 11.sp, maxLines = 1)
-            } else {
-                Box(Modifier.size(5.dp).background(yellow, CircleShape))
-            }
-        }
-    }
-
     @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
     private fun initComposeView() {
         composeView = ComposeView(overlayContext).apply {
@@ -1382,7 +1261,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                                 .collectAsState(initial = emptyList<com.hinnka.mycamera.lut.LutInfo>())
                             val filter = if (currentLutId == null) luts.firstOrNull { it.isDefault }
                                 else luts.firstOrNull { it.id == currentLutId }
-                            PhantomCapsule(aperture, filter?.getName(), processPhotoTaskMap.size)
+                            PhantomCapsule(portraitEnabled, aiEnabled, aperture, filter?.getName(), processPhotoTaskMap.size)
                         } else if (!showFilterPicker && !showApertures && !showAiPicker) {
                             val remaining = processPhotoTaskMap.size
                             if (remaining > 0) {
@@ -1817,25 +1696,21 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     }
 
     private fun showFloatingWindow() {
-        if (samsung && !cameraVisible) {
-            removeFloatingWindow(keepAttached = true)
+        if (samsung && (!cameraVisible || !expanded)) {
+            removeFloatingWindow()
             return
         }
         if (!Settings.canDrawOverlays(context)) {
-            if (samsung) PhantomTiming.timeline.mark(TracePoint.BLOCKED)
             return
         }
         if (isWindowShown) return
-        val attempt = if (samsung) PhantomTiming.timeline.request() else 0L
 
         lifecycleScope.launch {
             val hidden = buttonHidden ?: userPreferencesRepository.userPreferences.map { it.phantomButtonHidden }
                 .firstOrNull() ?: false
-            if (!shouldTreatAppAsStopped() || (samsung && !cameraVisible)) {
-                if (samsung) PhantomTiming.timeline.mark(TracePoint.CANCEL)
+            if (!shouldTreatAppAsStopped() || (samsung && (!cameraVisible || !expanded))) {
                 return@launch
             }
-            if (samsung && hidden) PhantomTiming.timeline.mark(TracePoint.DISABLED)
             updateWindowParams(hidden)
 
             // 关键：将状态标记与实际 addView 放在同一个调度周期或确保同步
@@ -1845,34 +1720,13 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         windowManager.updateViewLayout(view, windowParams)
                         view.visibility = android.view.View.VISIBLE
                         isWindowShown = true
-                        if (samsung) PhantomTiming.timeline.mark(TracePoint.REUSE)
                     } else {
                         view.visibility = android.view.View.VISIBLE
                         isWindowShown = true // 确定要添加后再设为 true
                         windowManager.addView(view, windowParams)
-                        if (samsung) PhantomTiming.timeline.mark(TracePoint.ADD)
-                    }
-                    // Measure both initial attachment and reuse of the hidden capsule.
-                    if (samsung && !hidden) {
-                        val detected = cameraDetectedAt
-                        val sensor = cameraBusyAt
-                        view.doOnPreDraw {
-                            if (cameraVisible && detected == cameraDetectedAt) {
-                                PhantomTiming.timeline.frame(attempt, TracePoint.DRAW)
-                                if (view.isHardwareAccelerated) {
-                                    view.viewTreeObserver.registerFrameCommitCallback {
-                                        PhantomTiming.timeline.frame(attempt, TracePoint.FRAME)
-                                    }
-                                }
-                                PhantomTiming.sensorDelay = (detected - sensor)
-                                    .takeIf { sensor > 0L && it in 0L..15000L }
-                                PhantomTiming.drawDelay = SystemClock.elapsedRealtime() - detected
-                            }
-                        }
                     }
                 } catch (e: Exception) {
                     isWindowShown = false
-                    if (samsung) PhantomTiming.timeline.mark(TracePoint.ERROR)
                     PLog.e(TAG, "Error adding floating window", e)
                 }
             }
@@ -1897,7 +1751,6 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     }
                 }
             }
-            if (samsung && isWindowShown) PhantomTiming.timeline.mark(TracePoint.HIDDEN)
             isWindowShown = false
             expanded = false
             showAiPicker = false
@@ -1922,10 +1775,6 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     }
 
     fun stop() {
-        if (samsung) {
-            PhantomTiming.timeline.mark(TracePoint.STOP)
-            PhantomWindowService.signal.configure(false, System.currentTimeMillis())
-        }
         visibilityJob?.cancel()
         visibilityJob = null
         if (registry.currentState == Lifecycle.State.DESTROYED) return
@@ -1961,7 +1810,7 @@ private fun isScreenUnlocked(context: Context): Boolean =
         context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
 
 /** Keep only the foreground flag. Never retain a history of other apps. */
-private class SamsungCameraTracker(private val context: Context) {
+internal class SamsungCameraTracker(private val context: Context) {
     private var cursor = 0L
     private val state = PhantomForeground()
     val lastTransition get() = state.at
@@ -2010,5 +1859,46 @@ private class SamsungCameraTracker(private val context: Context) {
         cursor = 0L
         state.clear(0L)
         return false
+    }
+}
+
+@Composable
+internal fun PhantomCapsule(portraitEnabled: Boolean, aiEnabled: Boolean, aperture: Float, filter: String?, remaining: Int) {
+    val mode = stringResource(if (portraitEnabled) R.string.capture_mode_portrait else R.string.capture_mode_photo)
+    val ai = if (aiEnabled) stringResource(R.string.ai_enhance_chip) else null
+    val title = listOfNotNull(mode, ai).joinToString(" · ")
+    val detail = listOfNotNull(
+        if (portraitEnabled) "f/" + aperture.toString().removeSuffix(".0") else null,
+        filter?.takeIf { it.isNotBlank() }
+    ).joinToString(" · ")
+    val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    Row(
+        modifier = Modifier.widthIn(max = (screenWidth * 0.32f).dp)
+            .defaultMinSize(minHeight = 32.dp)
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        androidx.compose.foundation.Canvas(Modifier.size(16.dp)) {
+            val d = size.minDimension
+            val stroke = Stroke(width = 1.2.dp.toPx())
+            for (center in listOf(Offset(.5f, .32f), Offset(.32f, .62f), Offset(.68f, .62f))) {
+                drawCircle(Color.White, d * .26f, center * d, style = stroke)
+            }
+        }
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(title, color = Color.White, fontWeight = FontWeight.Medium,
+                fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (detail.isNotEmpty()) {
+                Text(detail, color = Color.White, fontSize = 10.sp, lineHeight = 13.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        val yellow = Color(0xFFFFCE45)
+        if (remaining > 0) {
+            Text(remaining.toString(), color = yellow, fontSize = 11.sp, maxLines = 1)
+        } else {
+            Box(Modifier.size(5.dp).background(yellow, CircleShape))
+        }
     }
 }
