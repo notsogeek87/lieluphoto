@@ -42,7 +42,6 @@ internal fun PhantomStartupCheck(activity: Activity, resume: Int) {
     LaunchedEffect(resume) {
         if (resume == 0) return@LaunchedEffect
         val active = PhantomMonitorService.enabled(activity)
-        if (active && !PhantomMonitorService.running) PhantomMonitorService.sync(activity, true)
         delay(650L) // Allow the service to reconnect after an update.
         if (activity.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false ||
             activity.isFinishing || activity.isDestroyed) return@LaunchedEffect
@@ -57,13 +56,15 @@ internal fun PhantomStartupCheck(activity: Activity, resume: Int) {
         ) == AppOpsManager.MODE_ALLOWED
         val restricted = activity.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true
         var result = overlayCheck(activity)
-        if (enabled && !result.getBoolean("ready")) {
+        val retryMonitor = active && !result.getBoolean("foreground")
+        if (retryMonitor) PhantomMonitorService.sync(activity, true)
+        if (retryMonitor || (enabled && !result.getBoolean("ready"))) {
             delay(700L)
             result = overlayCheck(activity)
         }
         snapshot = result
         val ready = enabled && result.getBoolean("ready")
-        val running = PhantomMonitorService.running && result.getBoolean("monitor")
+        val running = result.getBoolean("foreground") && result.getBoolean("monitor")
         val unrestricted = activity.getSystemService(android.os.PowerManager::class.java)
             ?.isIgnoringBatteryOptimizations(pkg) == true
         val details = Settings.ACTION_APPLICATION_DETAILS_SETTINGS

@@ -6,6 +6,10 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.ServiceConnection
+import android.os.Binder
+import android.os.IBinder
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -18,10 +22,33 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-// MyCameraApplication owns the single PhantomService and its MediaStore observer.
-// Keep that process foreground while the user has enabled Phantom on Samsung.
-class PhantomMonitorService : Service() {
+// Binding from :phantom keeps the single MediaStore observer in MyCameraApplication
+// alive and restores the main process after a sticky restart. Only it reads DataStore.
+class PhantomProcessingService : Service() {
     private val scope = MainScope()
+    private val binder = Binder()
+
+    override fun onBind(intent: Intent): IBinder {
+        scope.launch {
+            if (!PhantomMonitorService.enabled(applicationContext)) {
+                PhantomMonitorService.sync(applicationContext, false)
+            }
+        }
+        return binder
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+}
+
+class PhantomMonitorService : Service() {
+    private var bound = false
+    private val processing = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, service: IBinder) = Unit
+        override fun onServiceDisconnected(name: ComponentName) = Unit // Android reconnects automatically.
+    }
 
     override fun onBind(intent: Intent?) = null
 
@@ -57,16 +84,20 @@ class PhantomMonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!running) return START_NOT_STICKY
-        scope.launch {
-            // Recheck after sticky restarts and races with the Stop button.
-            if (!enabled(applicationContext)) stopSelf(startId)
+        if (!bound) {
+            bound = bindService(Intent(this, PhantomProcessingService::class.java), processing, BIND_AUTO_CREATE)
+            if (!bound) {
+                Log.w(CHANNEL, "Cannot bind photo processing")
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
         running = false
-        scope.cancel()
+        if (bound) unbindService(processing)
         super.onDestroy()
     }
 
@@ -83,7 +114,7 @@ class PhantomMonitorService : Service() {
             val intent = Intent(context, PhantomMonitorService::class.java)
             if (!active) {
                 context.stopService(intent)
-            } else if (!running) {
+            } else {
                 try {
                     context.startForegroundService(intent)
                 } catch (e: IllegalStateException) {

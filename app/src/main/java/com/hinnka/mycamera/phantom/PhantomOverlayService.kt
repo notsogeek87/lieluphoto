@@ -225,6 +225,7 @@ class PhantomOverlayService : Service(), SavedStateRegistryOwner {
 
     private fun diagnostics(ready: Boolean) = Bundle().apply {
         putBoolean("ready", ready)
+        putBoolean("foreground", PhantomMonitorService.running)
         putBoolean("monitor", monitorJob?.isActive == true)
         val timeline = PhantomTiming.timeline
         val history = timeline.snapshot()

@@ -36,7 +36,11 @@
             </intent-filter>
         </receiver>
         <service
+            android:name=".phantom.PhantomProcessingService"
+            android:exported="false" />
+        <service
             android:name=".phantom.PhantomMonitorService"
+            android:process=":phantom"
             android:exported="false"
             android:stopWithTask="false"
             android:foregroundServiceType="specialUse">
