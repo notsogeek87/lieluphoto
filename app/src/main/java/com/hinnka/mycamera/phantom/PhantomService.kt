@@ -685,6 +685,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                 val callback = object : CameraManager.AvailabilityCallback() {
                     override fun onCameraUnavailable(cameraId: String) {
                         if (wakeJob.isCancelled) return
+                        if (busyIds.isEmpty()) PhantomTiming.timeline.sensor(true)
                         busyIds.add(cameraId)
                         releaseJob?.cancel()
                         signal.sensorStarted(System.currentTimeMillis())
@@ -698,16 +699,20 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     override fun onCameraAvailable(cameraId: String) {
                         if (wakeJob.isCancelled || !busyIds.remove(cameraId) || busyIds.isNotEmpty()) return
                         wake.trySend(Unit)
+                        PhantomTiming.timeline.sensor(false)
                         val releasedAt = System.currentTimeMillis()
                         releaseJob = monitorScope.launch {
                             // One UI may briefly release all cameras when switching lenses.
                             delay(signal.releaseDelayMs(releasedAt))
-                            if (busyIds.isEmpty()) signal.confirmRelease(releasedAt)
+                            if (busyIds.isEmpty()) {
+                                if (signal.visible.value?.camera == true) PhantomTiming.timeline.mark(TracePoint.RELEASE)
+                                signal.confirmRelease(releasedAt)
+                            }
                         }
                     }
                 }
                 val lockedGate = LockedCameraGate()
-                fun applyVisibility(normalVisible: Boolean) {
+                fun applyVisibility(normalVisible: Boolean, viaUsage: Boolean = false) {
                     val interactive = context.getSystemService(PowerManager::class.java)?.isInteractive == true
                     val locked = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false
                     if (!interactive) signal.camerasReleased(System.currentTimeMillis())
@@ -724,11 +729,20 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     if (missing) isWindowShown = false
                     if (visible != cameraVisible || missing) {
                         if (visible && !cameraVisible) {
+                            PhantomTiming.timeline.signal(if (viaUsage) TracePoint.USAGE else TracePoint.DETECTED)
+                            if (!shouldTreatAppAsStopped()) PhantomTiming.timeline.mark(TracePoint.DEFER)
                             cameraDetectedAt = SystemClock.elapsedRealtime()
                             val lag = cameraDetectedAt - cameraBusyAt
                             Log.i(TAG, "Phantom detected, sensorToDetectionMs=${lag.takeIf { cameraBusyAt > 0 && it in 0L..15000L }}")
                         }
-                        if (!visible) cameraBusyAt = 0L
+                        if (!visible) {
+                            PhantomTiming.timeline.mark(when {
+                                !interactive || locked -> TracePoint.HIDE_LOCK
+                                viaUsage -> TracePoint.HIDE_USAGE
+                                else -> TracePoint.HIDE_WINDOW
+                            })
+                            cameraBusyAt = 0L
+                        }
                         cameraVisible = visible
                         syncWindowAndObserver()
                     }
@@ -765,7 +779,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                             busyIds.isNotEmpty() || releaseJob?.isActive == true
                         )
                         if (signal.visible.value != before) continue
-                        applyVisibility(visible)
+                        applyVisibility(visible, tracker.unlocked && tracker.lastTransition > (before?.at ?: 0L))
                         val interval = when {
                             secureCamera && visible -> 200L
                             visible && before != null && composeView?.isAttachedToWindow == true -> 1200L
@@ -1817,13 +1831,21 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
             removeFloatingWindow(keepAttached = true)
             return
         }
-        if (!Settings.canDrawOverlays(context)) return
+        if (!Settings.canDrawOverlays(context)) {
+            if (samsung) PhantomTiming.timeline.mark(TracePoint.BLOCKED)
+            return
+        }
         if (isWindowShown) return
+        val attempt = if (samsung) PhantomTiming.timeline.request() else 0L
 
         lifecycleScope.launch {
             val hidden = buttonHidden ?: userPreferencesRepository.userPreferences.map { it.phantomButtonHidden }
                 .firstOrNull() ?: false
-            if (!shouldTreatAppAsStopped() || (samsung && !cameraVisible)) return@launch
+            if (!shouldTreatAppAsStopped() || (samsung && !cameraVisible)) {
+                if (samsung) PhantomTiming.timeline.mark(TracePoint.CANCEL)
+                return@launch
+            }
+            if (samsung && hidden) PhantomTiming.timeline.mark(TracePoint.DISABLED)
             updateWindowParams(hidden)
 
             // 关键：将状态标记与实际 addView 放在同一个调度周期或确保同步
@@ -1833,10 +1855,12 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         windowManager.updateViewLayout(view, windowParams)
                         view.visibility = android.view.View.VISIBLE
                         isWindowShown = true
+                        if (samsung) PhantomTiming.timeline.mark(TracePoint.REUSE)
                     } else {
                         view.visibility = android.view.View.VISIBLE
                         isWindowShown = true // 确定要添加后再设为 true
                         windowManager.addView(view, windowParams)
+                        if (samsung) PhantomTiming.timeline.mark(TracePoint.ADD)
                     }
                     // Measure both initial attachment and reuse of the hidden capsule.
                     if (samsung && !hidden) {
@@ -1844,6 +1868,12 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         val sensor = cameraBusyAt
                         view.doOnPreDraw {
                             if (cameraVisible && detected == cameraDetectedAt) {
+                                PhantomTiming.timeline.frame(attempt, TracePoint.DRAW)
+                                if (view.isHardwareAccelerated) {
+                                    view.viewTreeObserver.registerFrameCommitCallback {
+                                        PhantomTiming.timeline.frame(attempt, TracePoint.FRAME)
+                                    }
+                                }
                                 PhantomTiming.sensorDelay = (detected - sensor)
                                     .takeIf { sensor > 0L && it in 0L..15000L }
                                 PhantomTiming.drawDelay = SystemClock.elapsedRealtime() - detected
@@ -1852,6 +1882,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     }
                 } catch (e: Exception) {
                     isWindowShown = false
+                    if (samsung) PhantomTiming.timeline.mark(TracePoint.ERROR)
                     PLog.e(TAG, "Error adding floating window", e)
                 }
             }
@@ -1876,6 +1907,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     }
                 }
             }
+            if (samsung && isWindowShown) PhantomTiming.timeline.mark(TracePoint.HIDDEN)
             isWindowShown = false
             expanded = false
             showAiPicker = false
@@ -1900,7 +1932,10 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     }
 
     fun stop() {
-        if (samsung) PhantomWindowService.signal.configure(false, System.currentTimeMillis())
+        if (samsung) {
+            PhantomTiming.timeline.mark(TracePoint.STOP)
+            PhantomWindowService.signal.configure(false, System.currentTimeMillis())
+        }
         visibilityJob?.cancel()
         visibilityJob = null
         if (registry.currentState == Lifecycle.State.DESTROYED) return

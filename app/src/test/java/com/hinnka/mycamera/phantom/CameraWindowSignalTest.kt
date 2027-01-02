@@ -274,4 +274,57 @@ class CameraWindowSignalTest {
         signal.expirePreview(first)
         assertNotNull(signal.previewContent(1800, 1800, 41))
     }
+
+    @Test fun delayedSecondDrawDoesNotReplaceFirst() {
+        var now = 100L
+        val trace = PhantomTimeline { now }
+        trace.sensor(true)
+        now += 3
+        trace.signal(TracePoint.WINDOW, 27)
+        val first = trace.request()
+        now += 16
+        trace.frame(first, TracePoint.DRAW)
+        trace.mark(TracePoint.HIDDEN)
+        now += 5000
+        val second = trace.request()
+        trace.frame(first, TracePoint.FRAME)
+        trace.frame(second, TracePoint.DRAW)
+        val events = trace.snapshot().single()
+        assertEquals(listOf(19L, 5019L), events.filter { it.point == TracePoint.DRAW }.map { it.ms })
+        assertEquals(27L, events[1].deliveryMs)
+        assertFalse(events.any { it.point == TracePoint.FRAME })
+    }
+
+    @Test fun onlyThreeLatestSamsungSessionsAreKept() {
+        var now = 0L
+        val trace = PhantomTimeline { now }
+        trace.sensor(true)
+        trace.sensor(false)
+        assertTrue(trace.snapshot().isEmpty())
+        repeat(5) {
+            trace.signal(TracePoint.WINDOW, it.toLong())
+            trace.signal(TracePoint.FOCUS)
+            trace.sensor(true)
+            trace.mark(TracePoint.LOST)
+            trace.sensor(false)
+            now += 1000
+        }
+        assertEquals(listOf(4L, 3L, 2L), trace.snapshot().map { it.first().deliveryMs })
+    }
+
+    @Test fun redrawNoiseDoesNotEraseLaunch() {
+        var now = 0L
+        val trace = PhantomTimeline { now++ }
+        trace.signal(TracePoint.CONTENT)
+        repeat(100) {
+            trace.signal(TracePoint.CONTENT)
+            trace.request()
+            trace.mark(TracePoint.HIDDEN)
+        }
+        val events = trace.snapshot().single()
+        assertEquals(64, events.size)
+        assertEquals(TracePoint.CONTENT, events.first().point)
+        assertEquals(TracePoint.HIDDEN, events.last().point)
+        assertTrue(events.any { it.point == TracePoint.GAP })
+    }
 }

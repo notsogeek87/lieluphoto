@@ -1605,4 +1605,40 @@
     <string name="ph_running">Background monitor running</string>
     <string name="ph_battery">Battery → Unrestricted (recommended)</string>
     <string name="ph_last_timing">Last capsule · Sensor → detection: %1$s ms · Detection → pre-draw: %2$d ms</string>
+    <string name="ph_timeline">Capsule timeline</string>
+    <string name="ph_latest">Latest</string>
+    <string name="ph_time_origin">ms since the first observed signal</string>
+    <string name="ph_lag"> (delivery %1$d ms)</string>
+    <string name="ph_trace_note">Submission does not guarantee visibility. Only the last three sessions are kept in memory.</string>
+    <string name="ph_empty_trace">Open Samsung Camera to record a timeline.</string>
+    <!-- Same order as TracePoint. -->
+    <string-array name="ph_trace_labels">
+        <item>Samsung window</item>
+        <item>Samsung content event</item>
+        <item>Camera busy</item>
+        <item>Camera released</item>
+        <item>Samsung in focus</item>
+        <item>Focus lost</item>
+        <item>Early preview</item>
+        <item>Preview expired</item>
+        <item>Release confirmed</item>
+        <item>Camera detected</item>
+        <item>Detected via usage</item>
+        <item>Hide · window change</item>
+        <item>Hide · activity changed</item>
+        <item>Hide · screen or lock</item>
+        <item>Waiting for LieluPhoto to leave</item>
+        <item>Show requested</item>
+        <item>Window reused</item>
+        <item>Window attached</item>
+        <item>Before drawing</item>
+        <item>Frame submitted</item>
+        <item>Capsule hidden</item>
+        <item>Overlay permission missing</item>
+        <item>Hidden in settings</item>
+        <item>Window error</item>
+        <item>Request cancelled</item>
+        <item>Phantom stopped</item>
+        <item>Earlier events omitted</item>
+    </string-array>
 </resources>

@@ -27,6 +27,12 @@ class PhantomWindowService : AccessibilityService() {
         val now = System.currentTimeMillis()
         val at = now - (uptime - event.eventTime).coerceAtLeast(0L)
         if (event.windowId >= 0 && now - at <= 300L) cameraWindowId = event.windowId
+        if (signal.active) {
+            PhantomTiming.timeline.signal(
+                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) TracePoint.WINDOW
+                else TracePoint.CONTENT, (uptime - event.eventTime).coerceAtLeast(0L)
+            )
+        }
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             signal.window(CAMERA, event.isFullScreen, false, at)
         } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
@@ -35,9 +41,11 @@ class PhantomWindowService : AccessibilityService() {
             getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == false
         ) {
             signal.previewContent(at, now, event.windowId)?.let { preview ->
+                PhantomTiming.timeline.mark(TracePoint.EARLY)
                 wake.trySend(Unit)
                 scope.launch {
                     delay(750L)
+                    if (signal.visible.value === preview) PhantomTiming.timeline.mark(TracePoint.EXPIRED)
                     signal.expirePreview(preview)
                 }
             }
@@ -56,7 +64,11 @@ class PhantomWindowService : AccessibilityService() {
                 val sampledAt = System.currentTimeMillis()
                 val id = cameraWindowId
                 val camera = withContext(Dispatchers.IO) { focusedCamera(id) }
-                if (before === signal.visible.value) signal.verifyFocus(camera, sampledAt)
+                if (before === signal.visible.value && signal.active) {
+                    if (camera == true) PhantomTiming.timeline.signal(TracePoint.FOCUS)
+                    if (camera == false && before?.camera == true) PhantomTiming.timeline.mark(TracePoint.LOST)
+                    signal.verifyFocus(camera, sampledAt)
+                }
                 withTimeoutOrNull(250L) { wake.receive() }
             }
         }

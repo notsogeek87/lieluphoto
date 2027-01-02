@@ -1568,4 +1568,40 @@
     <string name="ph_running">Surveillance en cours</string>
     <string name="ph_battery">Batterie → Non restreinte (conseillé)</string>
     <string name="ph_last_timing">Dernière capsule · Capteur → détection : %1$s ms · Détection → préparation de l’affichage : %2$d ms</string>
+    <string name="ph_timeline">Chronologie Phantom</string>
+    <string name="ph_latest">Dernière</string>
+    <string name="ph_time_origin">En ms depuis le premier signal reçu</string>
+    <string name="ph_lag"> (reçu après %1$d ms)</string>
+    <string name="ph_trace_note">Une image transmise peut encore être masquée par Android. Seules les trois dernières ouvertures restent en mémoire.</string>
+    <string name="ph_empty_trace">Ouvre l’APN Samsung pour obtenir une chronologie.</string>
+    <!-- Same order as TracePoint. -->
+    <string-array name="ph_trace_labels">
+        <item>Fenêtre Samsung</item>
+        <item>Signal de contenu Samsung</item>
+        <item>Capteur occupé</item>
+        <item>Capteur libéré</item>
+        <item>Samsung au premier plan</item>
+        <item>Perte du premier plan</item>
+        <item>Affichage anticipé</item>
+        <item>Aperçu expiré</item>
+        <item>Fermeture confirmée</item>
+        <item>APN détecté</item>
+        <item>Détection via utilisation</item>
+        <item>Masquage · fenêtre</item>
+        <item>Masquage · activité</item>
+        <item>Masquage · verrouillage</item>
+        <item>Attente de sortie de LieluPhoto</item>
+        <item>Affichage demandé</item>
+        <item>Fenêtre réutilisée</item>
+        <item>Fenêtre ajoutée</item>
+        <item>Avant dessin</item>
+        <item>Image transmise</item>
+        <item>Capsule masquée</item>
+        <item>Superposition refusée</item>
+        <item>Masquée dans les réglages</item>
+        <item>Erreur de fenêtre</item>
+        <item>Demande annulée</item>
+        <item>Phantom arrêté</item>
+        <item>Événements omis</item>
+    </string-array>
 </resources>

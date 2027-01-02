@@ -11,6 +11,10 @@ import android.os.Environment
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.res.stringArrayResource
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -22,8 +26,9 @@ import androidx.compose.ui.res.stringResource
 import com.hinnka.mycamera.R
 import kotlinx.coroutines.delay
 
-// Last sample only, in memory. No package names, photos or event history.
+// Shared on the main thread. Cleared on process death.
 internal object PhantomTiming {
+    val timeline = PhantomTimeline { android.os.SystemClock.elapsedRealtime() }
     var sensorDelay: Long? = null
     var drawDelay: Long? = null
 }
@@ -74,12 +79,42 @@ internal fun PhantomStartupCheck(activity: Activity, resume: Int) {
         }.sortedBy { it.ok }
     }
     if (checks.isEmpty()) return
+    val history = remember(resume) { PhantomTiming.timeline.snapshot() }
+    var selected by remember(resume) { mutableStateOf(-1) }
     val close = { checks = emptyList<Check>() }
     AlertDialog(
         onDismissRequest = close,
-        title = { Text(stringResource(R.string.ph_check_title)) },
+        title = { Text(stringResource(if (selected < 0) R.string.ph_check_title else R.string.ph_timeline)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            if (selected >= 0) {
+                val labels = stringArrayResource(R.array.ph_trace_labels)
+                Column {
+                    Row {
+                        history.indices.forEach { index ->
+                            TextButton(onClick = { selected = index }, enabled = selected != index) {
+                                Text(if (index == 0) stringResource(R.string.ph_latest) else "−$index")
+                            }
+                        }
+                    }
+                    key(selected) {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            Text(stringResource(R.string.ph_time_origin), fontSize = 12.sp)
+                            history[selected].forEach { entry ->
+                                Row {
+                                    Text(entry.ms.toString().padStart(6) + "  ",
+                                        fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                                    val lag = entry.deliveryMs?.let { stringResource(R.string.ph_lag, it) }.orEmpty()
+                                    Text(labels[entry.point.ordinal] + lag, fontSize = 13.sp, lineHeight = 17.sp)
+                                }
+                            }
+                            Text(stringResource(R.string.ph_trace_note), fontSize = 12.sp)
+                        }
+                    }
+                }
+            } else Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (history.isNotEmpty()) {
+                    TextButton(onClick = { selected = 0 }) { Text(stringResource(R.string.ph_timeline)) }
+                } else Text(stringResource(R.string.ph_empty_trace))
                 Text(stringResource(R.string.ph_check_help))
                 PhantomTiming.drawDelay?.let { draw ->
                     Text(stringResource(R.string.ph_last_timing,
@@ -98,6 +133,11 @@ internal fun PhantomStartupCheck(activity: Activity, resume: Int) {
                         }
                     }) { Text("→  " + stringResource(item.label)) }
                 }
+            }
+        },
+        dismissButton = {
+            if (selected >= 0) TextButton(onClick = { selected = -1 }) {
+                Text(stringResource(R.string.ph_check_title))
             }
         },
         confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.close)) } }
