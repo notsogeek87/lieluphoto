@@ -669,7 +669,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         cameraVisible = false
         if (samsung) {
             val signal = PhantomWindowService.signal
-            signal.active = true
+            signal.configure(true, System.currentTimeMillis())
             visibilityJob = lifecycleScope.launch {
                 val tracker = SamsungCameraTracker(context)
                 val wakeJob = coroutineContext[Job]!!
@@ -742,6 +742,8 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         }
                     }
                 }
+                // Replay the validated launch before waiting on a cold UsageStats query.
+                if (signal.visible.value?.camera == true) applyVisibility(true)
                 val registered = try {
                     cameras?.registerAvailabilityCallback(callback, Handler(Looper.getMainLooper()))
                     cameras != null
@@ -1876,7 +1878,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
     }
 
     fun stop() {
-        if (samsung) PhantomWindowService.signal.active = false
+        if (samsung) PhantomWindowService.signal.configure(false, System.currentTimeMillis())
         visibilityJob?.cancel()
         visibilityJob = null
         if (registry.currentState == Lifecycle.State.DESTROYED) return

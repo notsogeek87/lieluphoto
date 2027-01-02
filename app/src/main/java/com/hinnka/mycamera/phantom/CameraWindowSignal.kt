@@ -43,19 +43,36 @@ internal class CameraWindowSignal {
         if (usageAt > window.at) return usage
         return window.camera
     }
+    // Accessibility may bind before DataStore delivers the first preference.
+    // Keep only the last window flag in memory until that first decision.
+    private var initializing = true
+    private var startupWindow: Window? = null
     var active = false
-        set(value) {
-            field = value
-            if (!value) disconnected()
+        private set
+    val acceptsEvents get() = initializing || active
+
+    fun configure(enabled: Boolean, now: Long) {
+        val pending = startupWindow
+        startupWindow = null
+        initializing = false
+        active = enabled
+        if (!enabled) disconnected()
+        else if (pending?.camera == true && now - pending.at in 0L..4000L) {
+            visible.value = pending
         }
+    }
+
+    private fun publish(window: Window) {
+        pendingReopen = null
+        if (initializing) startupWindow = window else visible.value = window
+    }
 
     fun window(pkg: String?, fullScreen: Boolean, ownOverlay: Boolean, now: Long, className: String? = null) {
-        if (!active || pkg.isNullOrBlank() || ownOverlay) return
-        if (now < (pendingReopen?.at ?: visible.value?.at ?: 0L)) return
+        if (!acceptsEvents || pkg.isNullOrBlank() || ownOverlay) return
+        if (now < (startupWindow?.at ?: pendingReopen?.at ?: visible.value?.at ?: 0L)) return
         when (pkg) {
             "com.sec.android.app.camera" -> {
-                pendingReopen = null
-                visible.value = Window(true, now)
+                publish(Window(true, now))
             }
             "com.android.systemui", "com.samsung.android.honeyboard",
             "com.google.android.inputmethod.latin" -> Unit
@@ -63,18 +80,19 @@ internal class CameraWindowSignal {
                 // One UI and third-party launchers often report non-fullscreen activities.
                 if (!fullScreen && (className?.contains("Dialog") == true ||
                         className?.contains("PopupWindow") == true)) return
-                pendingReopen = null
-                visible.value = Window(false, now)
+                publish(Window(false, now))
             }
         }
     }
 
     fun camerasReleased(now: Long) {
+        startupWindow = null
         pendingReopen = null
         if (active && visible.value?.camera == true) visible.value = Window(false, now)
     }
 
     fun disconnected() {
+        startupWindow = null
         pendingReopen = null
         visible.value = null
     }

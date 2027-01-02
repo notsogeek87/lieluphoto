@@ -4,7 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CameraWindowSignalTest {
-    private val signal = CameraWindowSignal().apply { active = true }
+    private val signal = CameraWindowSignal().apply { configure(true, 0L) }
     private fun camera() = signal.window("com.sec.android.app.camera", true, false, 2000L)
 
     @Test fun cameraWorksWithoutUsageAccess() {
@@ -40,7 +40,7 @@ class CameraWindowSignalTest {
 
     @Test fun disabledListenerDiscardsEvents() {
         camera()
-        signal.active = false
+        signal.configure(false, 3000L)
         camera()
         assertNull(signal.visible.value)
     }
@@ -166,5 +166,41 @@ class CameraWindowSignalTest {
         state.resume("other", "Other", 2200)
         assertFalse(signal.resolve(state.camera, state.at, state.cameraPaused, true))
         assertFalse(signal.resolve(false, 9000, cameraPaused = true, sensorBusy = true))
+    }
+
+    @Test fun firstWindowArrivesBeforePreferences() {
+        val cold = CameraWindowSignal()
+        cold.window("com.sec.android.app.camera", true, false, 1000)
+        assertNull(cold.visible.value)
+        cold.configure(true, 3200)
+        assertTrue(cold.resolve(false, 0))
+        assertEquals(1000L, cold.visible.value?.at)
+    }
+
+    @Test fun homeDuringStartupCancelsPendingLaunch() {
+        val cold = CameraWindowSignal()
+        cold.window("com.sec.android.app.camera", true, false, 1000)
+        cold.window("com.sec.android.app.launcher", false, false, 1200)
+        cold.configure(true, 1400)
+        assertNull(cold.visible.value)
+    }
+
+    @Test fun disabledModeCannotReplayOldLaunch() {
+        val cold = CameraWindowSignal()
+        cold.window("com.sec.android.app.camera", true, false, 1000)
+        cold.configure(false, 1200)
+        assertFalse(cold.acceptsEvents)
+        cold.configure(true, 1500)
+        assertNull(cold.visible.value)
+    }
+
+    @Test fun expiredOrDisconnectedLaunchIsDiscarded() {
+        for (disconnect in listOf(false, true)) {
+            val cold = CameraWindowSignal()
+            cold.window("com.sec.android.app.camera", true, false, 1000)
+            if (disconnect) cold.disconnected()
+            cold.configure(true, if (disconnect) 1100 else 5100)
+            assertNull(cold.visible.value)
+        }
     }
 }
