@@ -13,7 +13,7 @@ class PhantomWindowService : AccessibilityService() {
     private var polling: Job? = null
     private var until = 0L
     private val wake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
-    private var lastPreview = -5000L
+    private var cameraWindowId = -1
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -26,15 +26,15 @@ class PhantomWindowService : AccessibilityService() {
         val uptime = SystemClock.uptimeMillis()
         val now = System.currentTimeMillis()
         val at = now - (uptime - event.eventTime).coerceAtLeast(0L)
+        if (event.windowId >= 0 && now - at <= 300L) cameraWindowId = event.windowId
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             signal.window(CAMERA, event.isFullScreen, false, at)
         } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
-            event.windowId >= 0 && uptime - lastPreview >= 5000L &&
+            event.windowId >= 0 &&
             signal.visible.value?.camera != true &&
             getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == false
         ) {
-            signal.previewContent(at, now)?.let { preview ->
-                lastPreview = uptime
+            signal.previewContent(at, now, event.windowId)?.let { preview ->
                 wake.trySend(Unit)
                 scope.launch {
                     delay(750L)
@@ -54,17 +54,21 @@ class PhantomWindowService : AccessibilityService() {
                 if (getSystemService(PowerManager::class.java)?.isInteractive != true) break
                 val before = signal.visible.value
                 val sampledAt = System.currentTimeMillis()
-                val camera = withContext(Dispatchers.IO) { focusedCamera() }
+                val id = cameraWindowId
+                val camera = withContext(Dispatchers.IO) { focusedCamera(id) }
                 if (before === signal.visible.value) signal.verifyFocus(camera, sampledAt)
                 withTimeoutOrNull(250L) { wake.receive() }
             }
         }
     }
 
-    private fun focusedCamera(): Boolean? {
+    private fun focusedCamera(cameraId: Int): Boolean? {
         return try {
             val focused = windows.firstOrNull { it.isFocused }
             if (focused != null && focused.type != AccessibilityWindowInfo.TYPE_APPLICATION) return false
+            // Samsung events are package-filtered by Android. The focused window
+            // ID is already available while the new activity is still building its root.
+            if (cameraId >= 0 && focused?.id == cameraId) return true
             // One UI can supply the active root before populating the window list.
             val owner = focused?.root?.packageName ?: rootInActiveWindow?.packageName ?: return null
             owner.toString() == CAMERA
@@ -76,6 +80,7 @@ class PhantomWindowService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     private fun disconnect() {
+        cameraWindowId = -1
         polling?.cancel()
         if (current === this) {
             current = null

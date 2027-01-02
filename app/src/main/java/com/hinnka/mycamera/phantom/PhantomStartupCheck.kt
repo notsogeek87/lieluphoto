@@ -22,6 +22,12 @@ import androidx.compose.ui.res.stringResource
 import com.hinnka.mycamera.R
 import kotlinx.coroutines.delay
 
+// Last sample only, in memory. No package names, photos or event history.
+internal object PhantomTiming {
+    var sensorDelay: Long? = null
+    var drawDelay: Long? = null
+}
+
 private data class Check(val label: Int, val ok: Boolean, val action: String? = null, val appPage: Boolean = false)
 
 @Composable
@@ -75,6 +81,10 @@ internal fun PhantomStartupCheck(activity: Activity, resume: Int) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(stringResource(R.string.ph_check_help))
+                PhantomTiming.drawDelay?.let { draw ->
+                    Text(stringResource(R.string.ph_last_timing,
+                        PhantomTiming.sensorDelay?.toString() ?: "—", draw))
+                }
                 checks.forEach { item ->
                     if (item.ok || item.action == null) {
                         Text((if (item.ok) "✓  " else "•  ") + stringResource(item.label))

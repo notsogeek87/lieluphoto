@@ -690,7 +690,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         signal.sensorStarted(System.currentTimeMillis())
                         PhantomWindowService.requestCheck()
                         wake.trySend(Unit)
-                        if (!cameraVisible) {
+                        if (!cameraVisible && (cameraBusyAt == 0L || SystemClock.elapsedRealtime() - cameraBusyAt > 15000L)) {
                             cameraBusyAt = SystemClock.elapsedRealtime()
                         }
                     }
@@ -1837,10 +1837,16 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         view.visibility = android.view.View.VISIBLE
                         isWindowShown = true // 确定要添加后再设为 true
                         windowManager.addView(view, windowParams)
-                        if (samsung && !hidden) {
-                            val detected = cameraDetectedAt
-                            view.doOnPreDraw {
-                                Log.i(TAG, "Phantom detectionToPreDrawMs=${SystemClock.elapsedRealtime() - detected}")
+                    }
+                    // Measure both initial attachment and reuse of the hidden capsule.
+                    if (samsung && !hidden) {
+                        val detected = cameraDetectedAt
+                        val sensor = cameraBusyAt
+                        view.doOnPreDraw {
+                            if (cameraVisible && detected == cameraDetectedAt) {
+                                PhantomTiming.sensorDelay = (detected - sensor)
+                                    .takeIf { sensor > 0L && it in 0L..15000L }
+                                PhantomTiming.drawDelay = SystemClock.elapsedRealtime() - detected
                             }
                         }
                     }

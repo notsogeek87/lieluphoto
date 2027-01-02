@@ -32,12 +32,20 @@ internal class CameraWindowSignal {
         if (active && now - pending.at in 0L..4000L) visible.value = pending
     }
 
+    private var previewWindowId = -1
+    private var previewAt = 0L
+
     // On a cold start Samsung sometimes sends content before window state.
     // Only the first fresh event gets a short preview, never extend it on redraw.
-    fun previewContent(at: Long, now: Long): Window? {
+    fun previewContent(at: Long, now: Long, windowId: Int = 0): Window? {
         val current = visible.value
         if (!active || current?.camera == true || now - at !in 0L..300L) return null
         if (current != null && at <= current.at) return null
+        // Suppress repeated redraws only for the same window. A newly created
+        // Samsung activity must not inherit the previous launch's cooldown.
+        if (windowId < 0 || (previewWindowId == windowId && now - previewAt in 0L..749L)) return null
+        previewWindowId = windowId
+        previewAt = now
         return Window(true, at, provisional = true).also { publish(it) }
     }
 
@@ -123,6 +131,7 @@ internal class CameraWindowSignal {
     }
 
     fun disconnected() {
+        previewWindowId = -1
         startupWindow = null
         pendingReopen = null
         visible.value = null

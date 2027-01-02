@@ -261,4 +261,17 @@ class CameraWindowSignalTest {
         signal.expirePreview(preview)
         assertTrue(signal.resolve(false, 0))
     }
+
+    @Test fun recreatedWindowCanPreviewImmediatelyAfterExit() {
+        assertNotNull(signal.previewContent(1000, 1000, 41))
+        signal.verifyFocus(false, 1150)
+        assertNull(signal.previewContent(1200, 1200, 41))
+        assertNotNull(signal.previewContent(1250, 1250, 42))
+    }
+
+    @Test fun sameWindowCanRecoverWithoutWaitingFiveSeconds() {
+        val first = checkNotNull(signal.previewContent(1000, 1000, 41))
+        signal.expirePreview(first)
+        assertNotNull(signal.previewContent(1800, 1800, 41))
+    }
 }

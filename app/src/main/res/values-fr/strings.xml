@@ -1567,4 +1567,5 @@
     <string name="ph_disabled">Phantom désactivé · À activer dans les réglages de LieluPhoto</string>
     <string name="ph_running">Surveillance en cours</string>
     <string name="ph_battery">Batterie → Non restreinte (conseillé)</string>
+    <string name="ph_last_timing">Dernière capsule · Capteur → détection : %1$s ms · Détection → préparation de l’affichage : %2$d ms</string>
 </resources>
