@@ -670,6 +670,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         if (samsung) {
             val signal = PhantomWindowService.signal
             signal.configure(true, System.currentTimeMillis())
+            PhantomWindowService.requestCheck()
             visibilityJob = lifecycleScope.launch {
                 val tracker = SamsungCameraTracker(context)
                 val wakeJob = coroutineContext[Job]!!
@@ -687,6 +688,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                         busyIds.add(cameraId)
                         releaseJob?.cancel()
                         signal.sensorStarted(System.currentTimeMillis())
+                        PhantomWindowService.requestCheck()
                         wake.trySend(Unit)
                         if (!cameraVisible) {
                             cameraBusyAt = SystemClock.elapsedRealtime()
@@ -718,7 +720,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
                     }
                     // Retry a rejected or detached overlay even without a new activity event.
                     val missing = visible && shouldTreatAppAsStopped() &&
-                        composeView?.parent == null
+                        (!isWindowShown || composeView?.parent == null)
                     if (missing) isWindowShown = false
                     if (visible != cameraVisible || missing) {
                         if (visible && !cameraVisible) {
@@ -1809,7 +1811,7 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
 
     private fun showFloatingWindow() {
         if (samsung && !cameraVisible) {
-            removeFloatingWindow()
+            removeFloatingWindow(keepAttached = true)
             return
         }
         if (!Settings.canDrawOverlays(context)) return
@@ -1824,7 +1826,12 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
             // 关键：将状态标记与实际 addView 放在同一个调度周期或确保同步
             composeView?.let { view ->
                 try {
-                    if (!view.isAttachedToWindow) {
+                    if (view.parent != null) {
+                        windowManager.updateViewLayout(view, windowParams)
+                        view.visibility = android.view.View.VISIBLE
+                        isWindowShown = true
+                    } else {
+                        view.visibility = android.view.View.VISIBLE
                         isWindowShown = true // 确定要添加后再设为 true
                         windowManager.addView(view, windowParams)
                         if (samsung && !hidden) {
@@ -1842,13 +1849,19 @@ class PhantomService(val context: Context) : LifecycleOwner, SavedStateRegistryO
         }
     }
 
-    private fun removeFloatingWindow() {
-        if (isWindowShown) {
+    private fun removeFloatingWindow(keepAttached: Boolean = false) {
+        if (isWindowShown || (!keepAttached && composeView?.parent != null)) {
             composeView?.let {
                 // addView can already own the view before the first frame attaches it.
                 if (it.parent != null) {
                     try {
-                        windowManager.removeViewImmediate(it) // 使用同步移除
+                        if (keepAttached) {
+                            it.visibility = android.view.View.GONE
+                            updateWindowParams(true)
+                            windowManager.updateViewLayout(it, windowParams)
+                        } else {
+                            windowManager.removeViewImmediate(it)
+                        }
                     } catch (e: Exception) {
                         PLog.e(TAG, "Error removing window", e)
                     }

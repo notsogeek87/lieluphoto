@@ -194,6 +194,7 @@ class MainActivity : AppCompatActivity() {
     private val permissions =
         arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
 
+    private var permissionCheck by mutableStateOf(0)
     private var hasPermissions by mutableStateOf(false)
     private var pendingRoute by mutableStateOf<String?>(null)
     private var pendingLutImportUris by mutableStateOf<List<Uri>>(emptyList())
@@ -340,6 +341,12 @@ class MainActivity : AppCompatActivity() {
                             )
                         }
 
+                        if (hasPermissions && DeviceUtil.canShowPhantom &&
+                            Build.MANUFACTURER.equals("samsung", ignoreCase = true) &&
+                            !externalGalleryReviewReturnToCaller && !cameraViewModel.showGhostPermissions
+                        ) {
+                            com.hinnka.mycamera.phantom.PhantomStartupCheck(this@MainActivity, permissionCheck)
+                        }
                         AppUpdateBanner(modifier = Modifier.align(Alignment.TopCenter))
                     }
                 }
@@ -355,6 +362,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        hasPermissions = permissions.all {
+            ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+        }
+        permissionCheck++
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

@@ -72,7 +72,8 @@ class PhantomMonitorService : Service() {
 
     companion object {
         private const val CHANNEL = "phantom_monitor"
-        private var running = false
+        internal var running = false
+            private set
 
         suspend fun enabled(context: Context): Boolean =
             ContentRepository.getInstance(context).userPreferencesRepository.userPreferences.first().phantomMode

@@ -203,4 +203,30 @@ class CameraWindowSignalTest {
             assertNull(cold.visible.value)
         }
     }
+
+    @Test fun focusedCameraRecoversMissedLaunchAndExit() {
+        signal.verifyFocus(true, 2200)
+        assertTrue(signal.resolve(false, 0))
+        signal.verifyFocus(null, 2800)
+        assertTrue(signal.resolve(false, 0))
+        signal.verifyFocus(false, 2900)
+        assertFalse(signal.resolve(true, 2400))
+    }
+
+    @Test fun slowScanCannotUndoNewerWindowOrDisabledMode() {
+        camera()
+        signal.verifyFocus(false, 1900)
+        signal.verifyFocus(false, 2100)
+        assertTrue(signal.resolve(false, 0))
+        signal.configure(false, 2300)
+        signal.verifyFocus(true, 2500)
+        assertNull(signal.visible.value)
+    }
+
+    @Test fun repeatedConfirmationRecoversFromLateUsageExit() {
+        camera()
+        assertFalse(signal.resolve(false, 2300))
+        signal.verifyFocus(true, 2600)
+        assertTrue(signal.resolve(false, 2300))
+    }
 }

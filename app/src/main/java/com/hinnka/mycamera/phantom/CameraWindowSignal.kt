@@ -32,6 +32,19 @@ internal class CameraWindowSignal {
         if (active && now - pending.at in 0L..4000L) visible.value = pending
     }
 
+    // A missing root during a window transition is inconclusive. Confirm exits
+    // promptly, but let the launcher finish handing off a new camera window.
+    fun verifyFocus(camera: Boolean?, sampledAt: Long) {
+        if (!active || camera == null) return
+        val current = visible.value
+        if (current != null) {
+            val age = sampledAt - current.at
+            if (age < 0 || (!camera && current.camera && age < 400L)) return
+            if (camera == current.camera && age < 500L) return
+        }
+        publish(Window(camera, sampledAt))
+    }
+
     fun resolve(usage: Boolean, usageAt: Long, cameraPaused: Boolean = false,
                 sensorBusy: Boolean = false): Boolean {
         val window = visible.value ?: return usage

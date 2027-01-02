@@ -1543,7 +1543,7 @@
     <string name="phantom_portrait_off">Portrait non</string>
     <string name="phantom_samsung">Bouton flottant dans Appareil photo Samsung</string>
     <string name="phantom_window_title">Phantom – Détection directe Samsung</string>
-    <string name="phantom_window_description">Option facultative. Dans Accessibilité, ouvrez Applications installées et activez Phantom – Détection directe Samsung. Quand Phantom est actif, ce service vérifie quelle application change de fenêtre pour afficher le bouton dans Appareil photo Samsung. Il ne consulte pas le contenu de l’écran et ne conserve aucun historique.</string>
+    <string name="phantom_window_description">Pour utiliser Phantom avec l’APN Samsung, vérifie les points ci-dessous. Android autorise le service d’accessibilité à consulter l’écran. Phantom vérifie seulement l’identité de l’application au premier plan, sans lire de texte ni d’image. Les données d’utilisation servent de secours facultatif.</string>
     <string name="phantom_usage">Détection de secours via les données d’utilisation. Facultative si la détection directe est activée.</string>
     <string name="phantom_ai_both">Bruit + visages</string>
     <string name="phantom_ai_missing">Installez les modèles sélectionnés dans LieluPhoto, sous Modèles et IA.</string>
@@ -1554,4 +1554,13 @@
     <string name="phantom_render">Rendu</string>
     <string name="phantom_writing">Enregistrement</string>
     <string name="phantom_remaining_count">À terminer · %1$d</string>
+    <string name="ph_check_title">Réglages de Phantom</string>
+    <string name="ph_check_help">Pour utiliser Phantom avec l’APN Samsung, vérifie les points ci-dessous. Android autorise le service d’accessibilité à consulter l’écran. Phantom vérifie seulement l’identité de l’application au premier plan, sans lire de texte ni d’image. Les données d’utilisation servent de secours facultatif.</string>
+    <string name="ph_check_overlay">Autoriser la superposition</string>
+    <string name="ph_check_files">Autoriser l’accès à tous les fichiers pour traiter les photos</string>
+    <string name="ph_check_direct">Activer Phantom dans Accessibilité → Applications installées</string>
+    <string name="ph_check_reconnect">Phantom est activé mais déconnecté. Désactive-le puis réactive-le dans Accessibilité.</string>
+    <string name="ph_check_usage">Détection de secours facultative · Accès aux données d’utilisation</string>
+    <string name="ph_check_restricted">Activité en arrière-plan restreinte · Vérifier la batterie</string>
+    <string name="ph_check_monitor">Surveillance Phantom arrêtée · Vérifier les réglages de l’application</string>
 </resources>
